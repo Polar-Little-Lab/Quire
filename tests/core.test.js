@@ -73,3 +73,31 @@ test("preserve JSON keys and numbers", () => {
   const s = '{"a":123456789123456789,"a":"\\\\\\"","k":[]}';
   assert.equal(formatJSON(formatJSON(s, false), true), s);
 });
+
+import { transforms } from "../src/transforms.js";
+const transform = Object.fromEntries(
+  transforms.map(([id, , run]) => [id, run]),
+);
+for (const [k, inp, out] of [
+  ["INVERTCASE", "This 한글", "tHIS 한글"],
+  ["REMOVEEMPTYLINES", "a\n\n\nb\n", "a\nb\n"],
+  ["REMOVEEMPTYLINESWITHBLANK", "a\n  \n\nb\n", "a\nb\n"],
+  ["REMOVE_CONSECUTIVE_DUP_LINES", "a\na\nb\na\n", "a\nb\na\n"],
+  ["TRIM_BOTH", "  a \n b ", "a\nb"],
+  ["SORTLINES_INTEGER_ASCENDING", "10\n-5\n2\n", "-5\n2\n10\n"],
+  [
+    "SORTLINES_INTEGER_DESCENDING",
+    "9007199254740992\n9007199254740993",
+    "9007199254740993\n9007199254740992",
+  ],
+  ["SORTLINES_DECIMALCOMMA_ASCENDING", "0,12\n0,1", "0,1\n0,12"],
+  ["SORTLINES_LENGTH_DESCENDING", "가\nAB\n", "AB\n가\n"],
+])
+  test(k, () => assert.equal(transform[k](inp), out));
+test("all transformations have unique ids and accept text", () => {
+  assert.equal(Object.keys(transform).length, 36);
+  for (const run of Object.values(transform))
+    assert.equal(typeof run("1\n2\n"), "string");
+});
+test("invalid numeric input fails before replacing anything", () =>
+  assert.throws(() => transform.SORTLINES_INTEGER_ASCENDING("12\nabc\n")));

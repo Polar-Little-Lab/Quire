@@ -1,3 +1,4 @@
+import { transforms } from "./transforms.js";
 import {
   EditorState,
   EditorSelection,
@@ -2170,6 +2171,7 @@ function settingsMenu() {
     ["recovery", "세션과 복구"],
     ["compare", "파일 비교"],
     ["extras", "편집 도구"],
+    ["transforms", "문자 변환과 행 정렬"],
     ["settings", "설정", "⌘,"],
     ["help", "가이드 · FAQ"],
     ["demo", "연습용 파일 열기"],
@@ -2816,11 +2818,51 @@ async function go(cmd) {
         });
         break;
       }
+      case "transforms":
+        show(
+          "transforms",
+          "문자 변환과 행 정렬",
+          note(
+            "선택한 글자만 변환합니다. 선택이 없으면 현재 문서 또는 대용량 파일의 현재 구간에 적용합니다. 행 정렬은 행 전체를 선택하세요.",
+          ) +
+            transforms
+              .map(
+                ([id, label], i) =>
+                  ([0, 8, 16, 22].includes(i)
+                    ? "<h4>" +
+                      {
+                        0: "대소문자",
+                        8: "공백과 줄바꿈",
+                        16: "행 편집",
+                        22: "정렬 기준",
+                      }[i] +
+                      "</h4>"
+                    : "") + btn("transform:" + id, label),
+              )
+              .join(""),
+          "도구와 FAQ",
+        );
+        break;
+      case "transform": {
+        const fn = transforms.find(([id]) => id === arg)[2];
+        const ranges = current.state.selection.ranges.filter((r) => !r.empty);
+        if (!ranges.length) ranges.push({ from: 0, to: doc().length });
+        change(
+          ranges.map(({ from, to }) => ({
+            from,
+            to,
+            insert: fn(current.state.sliceDoc(from, to)),
+          })),
+        );
+        v().focus();
+        break;
+      }
       case "extras":
         show(
           "extras",
           "내장 편집 도구",
-          btn("compare", "두 문서 비교", "compare") +
+          btn("transforms", "문자 변환과 행 정렬", "code") +
+            btn("compare", "두 문서 비교", "compare") +
             btn("pretty", "JSON 정렬", "json") +
             btn("compact", "JSON 압축", "json") +
             btn("xml", "XML 들여쓰기", "code") +
