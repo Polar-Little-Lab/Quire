@@ -132,8 +132,33 @@ jobs:
             reference.json
           if-no-files-found: warn
 
+  extended:
+    needs: parity
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@v4
+        with:
+          name: Notepad-plus-plus-comparison
+      - run: npm ci && node build.js --audit
+      - run: |
+          python -m venv .venv
+          .venv/bin/pip install playwright
+          CHROME=$(command -v google-chrome) .venv/bin/python tests/audit.py reference.json
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Extended-comparison
+          path: dist/extended-comparison.json
+          if-no-files-found: error
   publish:
-    needs: [build, notarize, parity]
+    needs: [build, notarize, parity, extended]
     if: github.event_name == 'push' && (startsWith(github.ref, 'refs/tags/v') || (github.ref == 'refs/heads/main' && startsWith(github.event.head_commit.message, 'Release v')))
     runs-on: ubuntu-latest
     permissions:
@@ -163,6 +188,9 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: Notepad-plus-plus-comparison
+      - uses: actions/download-artifact@v4
+        with:
+          name: Extended-comparison
       - name: Publish verified artifacts
         env:
           GH_TOKEN: ${{ github.token }}
@@ -185,5 +213,5 @@ jobs:
               gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/$TAG" -f sha="$GITHUB_SHA" --silent
             fi
           fi
-          gh release create "$TAG" "$file" SHA256SUMS.txt docs/coverage.csv comparison.json language-results.json --verify-tag "${args[@]}"
+          gh release create "$TAG" "$file" SHA256SUMS.txt docs/coverage.csv comparison.json language-results.json extended-comparison.json --verify-tag "${args[@]}"
           gh release view "$TAG" --json url,isPrerelease,assets --jq '{url,isPrerelease,assets:[.assets[].name]}'

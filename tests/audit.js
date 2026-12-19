@@ -116,5 +116,90 @@ sel(12,24);await check("VIEW_HIDELINES","hideLines",()=>{
  });return hidden
 })
 
+
+function resetTabs(names){
+ clearViews();docs=[];focus=0;zoomed=null;closeDrawer()
+ for(const [i,[name,str]] of names.entries())make(name,str,{path:"ROOT/"+name,modified:100+i})
+ current=docs[1]||docs[0]
+ root={id:current.id,tabs:docs.map(x=>x.id),top:0}
+ mount()
+}
+const three=[["example.txt","a"],["second.txt","b"],["third.txt","c"]]
+for(const [k,op] of Object.entries({BUT_CURRENT:"others",BUT_PINNED:"unpinned",TOLEFT:"left",TORIGHT:"right",UNCHANGED:"clean"})){
+ resetTabs(three);await check("FILE_CLOSEALL_"+k,"tabAction:"+op,()=>docs.length)
+}
+resetTabs([["example.txt","aa"],["zz.js","z"],["bb.xml","bbb"]])
+for(const [col,id] of Object.entries({FN:"name",FP:"path",FT:"ext",FS:"size",FD:"date"})){
+ for(const [order,dir] of [["ASC","up"],["DSC","down"]])await check("WINDOW_SORT_"+col+"_"+order,"order:"+id+"-"+dir,()=>docs.map(d=>d.name))
+}
+resetTabs(three.slice(0,2))
+for(const [k,op] of [["FULLPATHTOCLIP","filePath"],["CURRENTDIRTOCLIP","parentPath"],["COPY_ALL_PATHS","allPaths"]])await check("EDIT_"+k,"nativeOp:"+op,()=>clip)
+await check("EDIT_FILENAMETOCLIP","nameCopy",()=>clip)
+await check("EDIT_COPY_ALL_NAMES","copyNames",()=>clip)
+for(const [k,op] of [["GOTO_ANOTHER_VIEW","otherView"],["CLONE_TO_ANOTHER_VIEW","cloneOther"]]){
+ resetTabs(three.slice(0,2))
+ await check("VIEW_"+k,op,()=>leaves().map(x=>x.tabs.length))
+ await check("VIEW_SWITCHTO_OTHER_VIEW","switchView",()=>current.name==="example.txt")
+}
+for(const [key,op,getter] of [
+ ["DOC_MAP","map",()=>pref.map],["DOCLIST","side",()=>pref.side],["FUNC_LIST","outline",()=>drawer==="outline"],["FILEBROWSER","workspaceTree",()=>drawer==="workspaceTree"],
+ ["PROJECT_PANEL_1","project1",()=>drawer==="project"&&panelIndex===0],["PROJECT_PANEL_2","project2",()=>drawer==="project"&&panelIndex===1],["PROJECT_PANEL_3","project3",()=>drawer==="project"&&panelIndex===2],
+ ["ZOOM_SYNC","syncZoom",()=>syncZoom],["SYNSCROLLH","syncX",()=>syncX],["SYNSCROLLV","syncY",()=>linked]
+]){
+ closeDrawer();const out=[!!getter()]
+ for(let i=0;i<2;i++){await go(op);out.push(!!getter())}
+ result["VIEW_"+key]=out
+}
+resetTabs([["abc.txt","abc"]])
+await go("checksum")
+for(const [key,algorithm] of Object.entries({MD5:"MD5",SHA1:"SHA-1",SHA256:"SHA-256",SHA512:"SHA-512"})){
+ $("algorithm").value=algorithm;await go("digest");await check("TOOL_"+key+"_GENERATEINTOCLIPBOARD","hashCopy",()=>clip)
+}
+resetTabs([["example.txt","abcdef"]])
+sel(0,3);await go("copyBinary");sel(6)
+await check("EDIT_PASTE_BINARY","pasteBinary");result.EDIT_COPY_BINARY=text()
+sel(0,3);await check("EDIT_CUT_BINARY","cutBinary")
+await check("EDIT_CHAR_PANEL","charPanel",()=>!!$("codePoint"))
+await check("EDIT_CLIPBOARDHISTORY_PANEL","clips",()=>drawer==="clips")
+resetTabs([["example.txt","one"]])
+current.handle={getFile:async()=>new File(["two"],"example.txt")}
+await check("FILE_RELOAD","reloadDisk")
+for(const [k,op] of [["SHORT","insertTime"],["LONG","stampLong"],["CUSTOMIZED","stamp"]]){
+ open("");const prompt0=window.prompt;window.prompt=()=>"YYYY-MM-DD HH:mm:ss"
+ await check("EDIT_INSERT_DATETIME_"+k,op,()=>/\d/.test(text()))
+ window.prompt=prompt0
+}
+for(const [k,sample] of [["RANDOMCASE","aBcDeFg"],["SORTLINES_RANDOMLY","red\ngreen\nblue"]]){
+ open(sample);await check("EDIT_"+k,"transform:"+k,()=>k==="RANDOMCASE"?text().toLowerCase():text().split("\n").sort())
+}
+resetTabs([["example.txt","abc"]])
+await go("record");v().dispatch({changes:{from:0,to:1},userEvent:"delete.forward"})
+result.MACRO_STARTRECORDINGMACRO=text()
+await check("MACRO_STOPRECORDINGMACRO","record")
+await check("MACRO_PLAYBACKRECORDEDMACRO","macroEnd")
+await check("MACRO_RUNMULTIMACRODLG","macro",()=>!!$("times"))
+resetTabs([["example.txt","abcd\nefgh\nijkl\nmnop"]])
+for(const pos of [1,11]){sel(pos,pos+1);await go("deleteText")}
+sel(5)
+for(const op of ["Next","Prev"])await check("SEARCH_CHANGED_"+op.toUpperCase(),"changed"+op,()=>doc().lineAt(current.state.selection.main.head).number-1)
+await check("SEARCH_CLEAR_CHANGE_HISTORY","changedClear",()=>Array.from({length:4},(_,i)=>Number((changeList.get(current)||[]).some(n=>doc().lineAt(n).number===i+1))))
+resetTabs([["example.txt","cat dog cat cat"]])
+for(const [k,op,get] of [
+ ["SEARCH_FIND","find",()=>$("needle")&&!$("findbar").hidden&&$("replacebar").hidden],
+ ["SEARCH_REPLACE","replace",()=>!!$("substitute")&&!$("replacebar").hidden],
+ ["SEARCH_FINDINCREMENT","incrementalFind",()=>$("incremental").checked],
+ ["SEARCH_FINDINFILES","folder",()=>!!$("scope")],
+ ["SEARCH_GOTOLINE","goto",()=>!!$("jumpLine")],
+ ["WINDOW_WINDOWS","tabOptions",()=>!!$("tabQuery")],
+ ["LANGSTYLE_CONFIG_DLG","tokenStyle",()=>!!$("styleFG")],
+ ["SETTING_SHORTCUT_MAPPER","keys",()=>drawer==="keys"],
+ ["VIEW_SUMMARY","docInfo",()=>drawer==="docInfo"],
+ ["SEARCH_FINDCHARINRANGE","rangeChar",()=>!!$("rangeStart")&&!!$("rangeEnd")]
+]){await check(k,op,get);if($("modal").open)hide();closeDrawer()}
+await check("SEARCH_MARK","markSearch",()=>drawer==="markSearch"&&!$("findbar").hidden);query.find=$("needle").value="cat";await go("markDefault:all");await go("endfind")
+await check("SEARCH_GONEXTMARKER_DEF","markDefault:next",selection)
+await check("SEARCH_GOPREVMARKER_DEF","markDefault:prev",selection)
+await check("SEARCH_MARKEDTOCLIP","copyColor:6",()=>clip)
 return result
 }
+

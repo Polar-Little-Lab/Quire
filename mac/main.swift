@@ -504,7 +504,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMess
             case "quit":NSApp.terminate(nil)
             case "allPaths":
                 let tokens=p["tokens"] as? [String] ?? []
-                copy(tokens.compactMap { files[$0]?.url.path ?? largeFiles[$0]?.path }.joined(separator:"\n"))
+                copy(tokens.compactMap { files[$0]?.url.path ?? largeFiles[$0]?.path }.map{$0+"\n"}.joined())
             case "selectedOpen","selectedShow":
                 guard let name=p["value"] as? String,!name.isEmpty else {throw FileIssue.unreadable}
                 let target=URL(fileURLWithPath:(name as NSString).expandingTildeInPath,relativeTo:url?.deletingLastPathComponent()).standardizedFileURL

@@ -2927,6 +2927,7 @@ const actions = {
   joinLines: "선택 행 합치기",
   maskText: "선택 영역 가리기",
   insertTime: "날짜와 시간 삽입",
+  workspaceTree:"파일 탐색기",
   copyNames: "모든 파일 이름 복사",
   prevBookmark: "이전 북마크",
   invertBookmarks: "북마크 반전",
@@ -2995,10 +2996,10 @@ function chooseOccurrences(op) {
   });
   v().focus();
 }
-function markColor(op) {
+function markColor(op,slot) {
   const state = current.state,
     m = state.selection.main,
-    color = $("colorSlot").selectedIndex;
+    color = slot ?? $("colorSlot").selectedIndex;
   if (["prev", "next"].includes(op)) {
     const positions = [];
     state.field(paintField).between(0, doc().length, (from, to, d) => {
@@ -3236,6 +3237,7 @@ function macEvent(p) {
     pref.side = true;
     openedBranches.clear();
     look();
+    if(drawer==="workspaceTree"){closeDrawer();go("workspaceTree")}
     toast("작업 공간 " + folderFiles.length + "개 · 최대 3,000개");
     return true;
   }
@@ -3775,6 +3777,7 @@ const moreOps = {systemPanel:"파일·검색·성능 설정",incrementalFind:"�
   changedPrev: "이전 수정 위치",
   changedClear: "수정 위치 기록 지우기",
   copyPaint: "색상 표시 복사",
+  markSearch:"검색 결과 표시",
   copyFound: "검색 일치 복사",
   cutMarks: "북마크 행 잘라내기",
   pasteMarks: "북마크 행 붙여넣기",
@@ -3806,7 +3809,7 @@ let beforeSelect,
   recency = [],
   changeList = new WeakMap(),
   syncX = false,
-  syncZoom = true,
+  syncZoom = false,
   modeOverwrite = false,
   virtual = false,
   virtualCount = 0;
@@ -4220,7 +4223,10 @@ async function go(cmd) {
         );
         break;
       case "nativeOp":
-        macAction(arg);
+        if(["filePath","parentPath","allPaths"].includes(arg) && current.path){
+          const value=arg==="allPaths"?docs.filter(d=>d.path).map(d=>d.path+"\n").join(""):arg==="filePath"?current.path:current.path.slice(0,current.path.lastIndexOf("/"))||"/"
+          await copyText(value)
+        }else macAction(arg);
         break;
       case "support":
         show(
@@ -4436,6 +4442,7 @@ async function go(cmd) {
       case "project1":
       case "project2":
       case "project3":
+        if(drawer==="project"&&panelIndex===+k.at(-1)-1){closeDrawer();break}
         projectPanel(+k.at(-1) - 1);
         break;
       case "projectSearch":
@@ -4798,6 +4805,17 @@ async function go(cmd) {
         );
         break;
       }
+      case "markSearch":
+        if(!searchOpen)findBar()
+        show("markSearch","검색 결과 표시",note("찾기 막대의 조건으로 표시합니다. 검색창을 닫아도 표시는 유지됩니다.")+
+          btn("markDefault:all","모두 표시")+btn("markDefault:prev","이전 표시")+btn("markDefault:next","다음 표시")+btn("copyColor:6","표시 텍스트 복사")+btn("markDefault:clear","표시 지우기"))
+        break
+      case "markDefault":
+        if(arg==="all"){
+          const d=current
+          if(await search()&&current===d)v().dispatch({effects:paint.of({color:6,ranges:hits.filter(h=>h.to>h.from)})})
+        }else markColor(arg,6)
+        break
       case "copyPaint":
         show(
           "copyPaint",
@@ -4817,7 +4835,7 @@ async function go(cmd) {
           current.state
             .field(paintField)
             .between(0, doc().length, (from, to, mark) => {
-              if (+arg === 5 || +arg === mark.spec.color)
+              if ((+arg === 5 && mark.spec.color<5) || +arg === mark.spec.color)
                 ranges.push({ from, to });
             });
         await copyText(
@@ -4895,6 +4913,10 @@ async function go(cmd) {
         if ($("modal").open) hide();
         mergePane(activeLeaf());
         break;
+      case "workspaceTree":
+        if(drawer==="workspaceTree")closeDrawer()
+        else show("workspaceTree","파일 탐색기",btn("tree","폴더 열기","open")+(native?btn("nativeOp:workspace","현재 파일의 폴더"):"")+explorer())
+        break
       case "tree":
         folderMode = "tree";
         $("pickFolder").click();
@@ -5514,7 +5536,7 @@ async function go(cmd) {
       case "zoomIn":
       case "zoomOut":
       case "zoomReset":
-        if (!syncZoom) {
+        if (!syncZoom && views.length>1) {
           const n = activeLeaf();
           n.size =
             k === "zoomReset"
@@ -5568,7 +5590,7 @@ async function go(cmd) {
         );
         break;
       case "copyNames":
-        await navigator.clipboard.writeText(docs.map((x) => x.name).join("\n"));
+        await copyText(docs.map((x) => x.name+"\n").join(""));
         toast("파일 이름을 복사했습니다.");
         break;
       case "invertBookmarks":
@@ -5756,6 +5778,7 @@ async function go(cmd) {
         keysPanel();
         break;
       case "outline": {
+        if(drawer==="outline"){closeDrawer();break}
         const list = outline(doc());
         filteredTools(
           "outline",
@@ -6171,6 +6194,7 @@ $("pickFolder").onchange = (e) => {
   if (folderMode === "tree") {
     pref.side = true;
     look();
+    if(drawer==="workspaceTree"){closeDrawer();go("workspaceTree")}
   } else folder();
   toast(folderFiles.length + "개 파일 선택됨");
 };
