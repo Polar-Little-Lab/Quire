@@ -1,0 +1,312 @@
+import Cocoa
+import WebKit
+import CryptoKit
+
+// Native operations only accept file handles issued by a user-selected file panel.
+private struct Handle {
+    let url: URL
+    var digest: SHA256.Digest
+}
+private struct TailState {
+    let inode: UInt64
+    let size: Int
+    let end: Data
+    let date: Date?
+}
+private func tailState(_ url: URL,_ bytes:Data) throws -> TailState {
+    let attr=try FileManager.default.attributesOfItem(atPath:url.path)
+    return TailState(inode:(attr[.systemFileNumber] as? NSNumber)?.uint64Value ?? 0,size:bytes.count,end:Data(bytes.suffix(256)),date:attr[.modificationDate] as? Date)
+}
+private func backupDirectory() throws -> URL {
+    let dir=try FileManager.default.url(for:.applicationSupportDirectory,in:.userDomainMask,appropriateFor:nil,create:true).appendingPathComponent("Quire/Backups",isDirectory:true)
+    try FileManager.default.createDirectory(at:dir,withIntermediateDirectories:true,attributes:[.posixPermissions:0o700])
+    return dir
+}
+private func backup(_ bytes:Data) throws {
+    let dir=try backupDirectory()
+    let name=String(Int(Date().timeIntervalSince1970))+"-"+UUID().uuidString+".bak"
+    let path=dir.appendingPathComponent(name)
+    try bytes.write(to:path,options:.atomic)
+    try FileManager.default.setAttributes([.posixPermissions:0o600],ofItemAtPath:path.path)
+}
+private enum FileIssue: LocalizedError {
+    case tooLarge, changed, unreadable
+    var errorDescription: String? {
+        switch self {
+        case .tooLarge: return "32 MiB 이하의 파일만 열 수 있습니다."
+        case .changed: return "원본이 변경되었습니다. 다른 이름으로 저장하세요."
+        case .unreadable: return "파일을 읽을 수 없습니다."
+        }
+    }
+}
+private func readDocument(_ url: URL) throws -> Data {
+    let attr = try url.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey])
+    guard attr.isRegularFile == true else { throw FileIssue.unreadable }
+    guard (attr.fileSize ?? 0) <= 33554432 else { throw FileIssue.tooLarge }
+    return try Data(contentsOf: url)
+}
+final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMessageHandler, WKUIDelegate, WKNavigationDelegate {
+    private var window: NSWindow!
+    private var detached: NSWindow?
+    private var web: WKWebView!
+    private var files = [String:Handle]()
+    private var queue = [URL]()
+    private var ready = false
+    private var quitting = false
+    private var checking = false
+    private var tailBusy = false
+    private var largeFiles = [String:URL]()
+    private var tails = [String:TailState]()
+    private var saving = false
+    private let io = DispatchQueue(label: "local.quire.io", qos: .userInitiated)
+    func applicationDidFinishLaunching(_ note: Notification) {
+        let cfg = WKWebViewConfiguration()
+        cfg.userContentController.add(self, name: "quire")
+        web = WKWebView(frame: .zero, configuration: cfg)
+        web.uiDelegate = self
+        web.navigationDelegate = self
+        window = NSWindow(contentRect: NSRect(x: 0,y: 0,width: 1220,height: 780),
+                          styleMask: [.titled,.closable,.miniaturizable,.resizable], backing: .buffered, defer: false)
+        window.minSize = NSSize(width: 780, height: 540)
+        window.title = "Quire"
+        window.contentView = web
+        window.delegate = self
+        window.isReleasedWhenClosed = false
+        window.center()
+        window.setFrameAutosaveName("QuireMain")
+        menus()
+        window.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+        let html = Bundle.main.url(forResource: "Quire", withExtension:"html")!
+        web.loadFileURL(html, allowingReadAccessTo: html)
+    }
+    func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy)->Void) {
+        if webView !== web { decisionHandler(action.request.url?.absoluteString == "about:blank" ? .allow : .cancel); return }
+        decisionHandler(action.request.url?.standardizedFileURL == Bundle.main.url(forResource:"Quire", withExtension:"html")?.standardizedFileURL ? .allow : .cancel)
+    }
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        guard webView === web else {return}
+        ready = true
+        queue.forEach(openURL)
+        queue.removeAll()
+    }
+    func application(_ application: NSApplication, open urls: [URL]) {
+        for url in urls where url.isFileURL {
+            if ready { openURL(url) } else { queue.append(url) }
+        }
+    }
+    private func menus(){
+        let bar = NSMenu()
+        func add(_ name:String)->NSMenu {
+            let root = NSMenuItem(title:name,action:nil,keyEquivalent:"")
+            bar.addItem(root)
+            let m = NSMenu(title:name); root.submenu = m; return m
+        }
+        func item(_ m:NSMenu,_ name:String,_ key:String,_ op:String,_ mods:NSEvent.ModifierFlags = [.command]){
+            let it = m.addItem(withTitle:name,action:#selector(action(_:)),keyEquivalent:key)
+            it.target = self; it.representedObject = op; it.keyEquivalentModifierMask = mods
+        }
+        let app = add("Quire")
+        item(app,"설정…",",","settings")
+        app.addItem(withTitle:"Quire 가리기",action:#selector(NSApplication.hide(_:)),keyEquivalent:"h")
+        app.addItem(withTitle:"Quire 종료",action:#selector(NSApplication.terminate(_:)),keyEquivalent:"q")
+        let f = add("파일")
+        item(f,"새 문서","n","new");item(f,"열기…","o","open")
+        item(f,"저장","s","save");item(f,"다른 이름으로 저장…","s","saveas",[.command,.shift])
+        item(f,"탭 닫기","w","close")
+        let edit = add("편집")
+        item(edit,"실행 취소","z","undo");item(edit,"다시 실행","z","redo",[.command,.shift])
+        for (label,sel,key) in [("잘라내기","cut:","x"),("복사","copy:","c"),("붙여넣기","paste:","v"),("전체 선택","selectAll:","a")] {
+            edit.addItem(withTitle:label,action:NSSelectorFromString(sel),keyEquivalent:key)
+        }
+        item(edit,"열 편집","c","col",[.command,.option])
+        let search = add("검색")
+        item(search,"찾기","f","find");item(search,"바꾸기","f","replace",[.command,.option])
+        item(search,"여러 파일 검색","f","folder",[.command,.shift])
+        let view = add("보기")
+        item(view,"모든 명령","p","more",[.command,.shift]);item(view,"문서 목록","","side")
+        item(view,"화면 분할","","split");item(view,"문서 맵","","map")
+        let help=add("도움말")
+        item(help,"가이드 및 FAQ","","help");item(help,"연습용 파일 열기","","demo")
+        NSApp.mainMenu=bar
+    }
+    @objc private func action(_ sender:NSMenuItem){
+        if let op=sender.representedObject as? String { send(["op":"action","action":op]) }
+    }
+    func windowShouldClose(_ sender:NSWindow)->Bool {
+        NSApp.terminate(nil);return false
+    }
+    func applicationShouldTerminate(_ app:NSApplication)->NSApplication.TerminateReply {
+        if !ready || quitting {return .terminateNow}
+        if saving || checking {NSSound.beep();return .terminateCancel}
+        checking=true
+        web.callAsyncJavaScript("return await window.quireFlush()", arguments:[:], in:nil, in:.page) { [self] result in
+            let saved=((try? result.get()) as? Bool) == true
+            let ok=saved || confirm("세션 보관을 확인하지 못했습니다. 저장하지 않은 변경을 버리고 종료할까요?")
+            checking=false;quitting=ok
+            NSApp.reply(toApplicationShouldTerminate:ok)
+        }
+        return .terminateLater
+    }
+    private func send(_ obj:[String:Any]){
+        web.callAsyncJavaScript("window.quireReceive(payload)", arguments:["payload":obj], in:nil, in:.page, completionHandler:nil)
+    }
+    private func openURL(_ url:URL) {
+        io.async { [self] in
+            do {
+                let attrs=try url.resourceValues(forKeys:[.isRegularFileKey,.fileSizeKey])
+                guard attrs.isRegularFile == true else {throw FileIssue.unreadable}
+                if let size=attrs.fileSize, size>33554432 {
+                    let id=UUID().uuidString
+                    DispatchQueue.main.async { [self] in
+                        largeFiles[id]=url
+                        send(["op":"large","name":url.lastPathComponent,"token":id,"size":size])
+                    }
+                    return
+                }
+                let bytes=try readDocument(url)
+                let tail=try tailState(url,bytes)
+                let h=Handle(url:url,digest:SHA256.hash(data:bytes))
+                let token=UUID().uuidString
+                let str=bytes.base64EncodedString()
+                DispatchQueue.main.async { [self] in
+                    files[token]=h; tails[token]=tail
+                    send(["op":"open","name":url.lastPathComponent,"token":token,"data":str])
+                }
+            } catch { DispatchQueue.main.async { [self] in send(["op":"open","error":error.localizedDescription]) } }
+        }
+    }
+    private func save(_ p:[String:Any]) {
+        guard let id=p["id"] as? Int,let raw=p["data"] as? String else {return}
+        guard !saving else {send(["op":"cancel","id":id,"error":"저장 중입니다."]);return}
+        let token=p["token"] as? String ?? UUID().uuidString
+        let handle=files[token]
+        let url:URL
+        if let h=handle {url=h.url}
+        else {
+            let panel=NSSavePanel()
+            panel.nameFieldStringValue=p["name"] as? String ?? "메모.txt"
+            guard panel.runModal() == .OK,let picked=panel.url else {send(["op":"cancel","id":id]);return}
+            url=picked
+        }
+        saving=true
+        io.async { [self] in
+            do {
+                guard let data=Data(base64Encoded:raw) else {throw FileIssue.unreadable}
+                if let h=handle {
+                    guard let disk=try? readDocument(url),SHA256.hash(data:disk)==h.digest else {throw FileIssue.changed}
+                    try backup(disk)
+                    guard SHA256.hash(data:try readDocument(url))==h.digest else {throw FileIssue.changed}
+                } else if FileManager.default.fileExists(atPath:url.path) {
+                    try backup(try readDocument(url))
+                }
+                try data.write(to:url,options:.atomic)
+                let newTail=try tailState(url,data)
+                let updated=Handle(url:url,digest:SHA256.hash(data:data))
+                DispatchQueue.main.async { [self] in
+                    saving=false;files[token]=updated;tails[token]=newTail
+                    send(["op":"saved","token":token,"name":url.lastPathComponent,"id":id])
+                }
+            } catch { DispatchQueue.main.async { [self] in saving=false;send(["op":"cancel","id":id,"error":error.localizedDescription]) } }
+        }
+    }
+    func userContentController(_ userContentController:WKUserContentController,didReceive message:WKScriptMessage) {
+        guard message.frameInfo.isMainFrame,let p=message.body as? [String:Any],let op=p["op"] as? String else {return}
+        switch op {
+        case "open":
+            let panel=NSOpenPanel();panel.allowsMultipleSelection=true
+            if panel.runModal() == .OK {panel.urls.forEach(openURL)}
+        case "save":save(p)
+        case "showBackups":
+            if let dir=try? backupDirectory() {NSWorkspace.shared.open(dir)}
+        case "export":
+            guard let text=p["data"] as? String else {return}
+            let panel=NSSavePanel();panel.nameFieldStringValue="Quire-session.json"
+            if panel.runModal() == .OK, let url=panel.url {
+                do {try Data(text.utf8).write(to:url,options:.atomic)}
+                catch {send(["op":"export","error":error.localizedDescription])}
+            }
+        case "range":
+            guard let token=p["token"] as? String,let url=largeFiles[token],let id=p["id"] as? Int,
+                  let offset=p["offset"] as? Int,offset>=0,let length=p["length"] as? Int,(1...1048576).contains(length) else {return}
+            io.async { [self] in
+                do {
+                    let f=try FileHandle(forReadingFrom:url);defer {try? f.close()}
+                    try f.seek(toOffset:UInt64(offset))
+                    let bytes=try f.read(upToCount:length) ?? Data()
+                    let encoded=bytes.base64EncodedString()
+                    DispatchQueue.main.async { [self] in send(["op":"range","id":id,"data":encoded]) }
+                } catch {DispatchQueue.main.async { [self] in send(["op":"range","id":id,"error":error.localizedDescription]) }}
+            }
+        case "tail":
+            guard let token=p["token"] as? String,let h=files[token],let old=tails[token],let offset=p["offset"] as? Int,offset==old.size,!tailBusy else {return}
+            tailBusy=true
+            io.async { [self] in
+                do {
+                    let attr=try FileManager.default.attributesOfItem(atPath:h.url.path)
+                    let inode=(attr[.systemFileNumber] as? NSNumber)?.uint64Value ?? 0
+                    let size=(attr[.size] as? NSNumber)?.intValue ?? 0
+                    let date=attr[.modificationDate] as? Date
+                    guard inode==old.inode,size>=offset else {throw FileIssue.changed}
+                    if size==offset {
+                        guard date==old.date else {throw FileIssue.changed}
+                        DispatchQueue.main.async { [self] in tailBusy=false }
+                        return
+                    }
+                    let f=try FileHandle(forReadingFrom:h.url);defer {try? f.close()}
+                    try f.seek(toOffset:UInt64(offset-old.end.count))
+                    guard (try f.read(upToCount:old.end.count) ?? Data())==old.end else {throw FileIssue.changed}
+                    let bytes=try f.read(upToCount:min(size-offset,1048576)) ?? Data()
+                    let state=TailState(inode:inode,size:offset+bytes.count,end:Data((old.end+bytes).suffix(256)),date:date)
+                    let encoded=bytes.base64EncodedString()
+                    DispatchQueue.main.async { [self] in
+                        tailBusy=false;tails[token]=state
+                        send(["op":"append","offset":offset,"token":token,"data":encoded])
+                    }
+                } catch {DispatchQueue.main.async { [self] in tailBusy=false;send(["op":"tail","token":token,"error":error.localizedDescription]) }}
+            }
+        default:break
+        }
+    }
+    private func confirm(_ msg:String)->Bool {
+        let a=NSAlert();a.messageText=msg;a.addButton(withTitle:"확인");a.addButton(withTitle:"취소")
+        return a.runModal() == .alertFirstButtonReturn
+    }
+    func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration, for action: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
+        guard webView === web,action.request.url == nil || action.request.url?.absoluteString == "about:blank" else {return nil}
+        let view=WKWebView(frame:.zero,configuration:configuration)
+        let panel=NSWindow(contentRect:NSRect(x:0,y:0,width:820,height:620),styleMask:[.titled,.closable,.resizable,.miniaturizable],backing:.buffered,defer:false)
+        panel.isReleasedWhenClosed=false
+        panel.title="Quire · 별도 편집"
+        view.uiDelegate=self
+        view.navigationDelegate=self
+        panel.contentView=view
+        panel.center()
+        panel.makeKeyAndOrderFront(nil)
+        detached=panel
+        return view
+    }
+    func webViewDidClose(_ webView: WKWebView) {
+        if webView === detached?.contentView { detached?.close();detached=nil }
+    }
+    func webView(_ webView:WKWebView,runJavaScriptConfirmPanelWithMessage message:String,initiatedByFrame frame:WKFrameInfo,completionHandler:@escaping (Bool)->Void){completionHandler(confirm(message))}
+    func webView(_ webView:WKWebView,runJavaScriptTextInputPanelWithPrompt prompt:String,defaultText:String?,initiatedByFrame frame:WKFrameInfo,completionHandler:@escaping (String?)->Void){
+        let a=NSAlert();a.messageText=prompt
+        let input=NSTextField(frame:NSRect(x:0,y:0,width:320,height:24));input.stringValue=defaultText ?? ""
+        a.accessoryView=input;a.addButton(withTitle:"확인");a.addButton(withTitle:"취소");a.window.initialFirstResponder=input
+        completionHandler(a.runModal() == .alertFirstButtonReturn ? input.stringValue:nil)
+    }
+    func webView(_ webView: WKWebView, runOpenPanelWith parameters: WKOpenPanelParameters, initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping ([URL]?) -> Void) {
+        let panel=NSOpenPanel()
+        panel.allowsMultipleSelection=parameters.allowsMultipleSelection
+        panel.canChooseDirectories=parameters.allowsDirectories
+        panel.canChooseFiles = !parameters.allowsDirectories
+        completionHandler(panel.runModal() == .OK ? panel.urls:nil)
+    }
+}
+let application=NSApplication.shared
+let delegate=App()
+application.setActivationPolicy(.regular)
+application.delegate=delegate
+application.run()
+

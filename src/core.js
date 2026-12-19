@@ -1,0 +1,92 @@
+export function scan({
+  text,
+  find,
+  replace = "",
+  rx = false,
+  exact = true,
+  limit = 30000,
+}) {
+  if (!find) return [];
+  const pattern = rx ? find : find.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const re = new RegExp(pattern, "gmu" + (exact ? "" : "i"));
+  const results = [];
+  let size = 0;
+  for (const m of text.matchAll(re)) {
+    if (results.length >= limit)
+      throw Error(
+        "일치 항목이 " + limit + "개를 넘었습니다. 범위를 좁혀 주세요.",
+      );
+    const insert = rx
+      ? replace.replace(/\$\$|\$&|\$([1-9][0-9]?)/g, (s, i) => {
+          if (s === "$$") return "$";
+          if (s === "$&") return m[0];
+          if (+i >= m.length)
+            throw Error(s + "에 해당하는 괄호 묶음이 없습니다.");
+          return m[i] ?? "";
+        })
+      : replace;
+    size += insert.length;
+    if (size > 16000000) throw Error("치환 결과가 너무 큽니다.");
+    results.push({ from: m.index, to: m.index + m[0].length, insert });
+  }
+  return results;
+}
+export function apply(text, arr) {
+  let pos = 0,
+    out = "";
+  for (const x of arr) {
+    out += text.slice(pos, x.from) + x.insert;
+    pos = x.to;
+  }
+  return out + text.slice(pos);
+}
+export function macro(text, ops) {
+  let out = text;
+  for (const o of ops) {
+    if (o.kind === "rx") out = apply(out, scan({ ...o, text: out }));
+    else if (o.kind === "trim") out = out.replace(/[ \t]+$/gm, "");
+    else if (o.kind === "sort") out = out.split("\n").sort().join("\n");
+    else if (o.kind === "unique")
+      out = [...new Set(out.split("\n"))].join("\n");
+    else if (o.kind === "col")
+      out = out
+        .split("\n")
+        .map((s, i) =>
+          o.mode === "앞에 추가"
+            ? o.value + s
+            : o.mode === "뒤에 추가"
+              ? s + o.value
+              : o.mode === "번호 매기기"
+                ? String(+o.value + i) + " " + s
+                : o.value,
+        )
+        .join("\n");
+    if (out.length > 16000000) throw Error("결과가 너무 큽니다.");
+  }
+  return out;
+}
+export function formatJSON(txt, compact) {
+  JSON.parse(txt);
+  let indent = 0,
+    out = "",
+    last = "",
+    toks = txt.match(/"(?:[^"\\]|\\.)*"|[^\s":,\[\]{}]+|[{}[\],:]/g);
+  if (compact) return toks.join("");
+  for (let t of toks) {
+    if (t === "]" || t === "}") indent--;
+    if ((last === "[" && t === "]") || (last === "{" && t === "}")) {
+    } else if (
+      last === "[" ||
+      last === "{" ||
+      last === "," ||
+      t === "]" ||
+      t === "}"
+    )
+      out += "\n" + "  ".repeat(Math.min(indent, 80));
+    if (t === "[" || t === "{") indent++;
+    out += t + (t === ":" ? " " : "");
+    last = t;
+    if (out.length > 16000000) throw Error("정렬 결과가 너무 큽니다.");
+  }
+  return out;
+}

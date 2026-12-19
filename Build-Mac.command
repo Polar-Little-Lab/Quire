@@ -1,0 +1,16 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")"
+if [[ "$(uname -s)" != Darwin ]]; then echo "macOS 14 이상에서 실행하세요."; exit 1; fi
+if ! xcrun --find swiftc >/dev/null 2>&1; then echo "Apple Command Line Tools 설치 후 다시 실행하세요. xcode-select --install"; exit 1; fi
+test -s dist/Quire.html
+app="build/Quire.app"
+mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
+xcrun swiftc -swift-version 5 -Osize -target "$(uname -m)-apple-macosx14.0" -framework Cocoa -framework WebKit mac/main.swift -o "$app/Contents/MacOS/Quire"
+cp mac/Info.plist "$app/Contents/Info.plist"
+cp dist/Quire.html dist/Notices.txt "$app/Contents/Resources/"
+plutil -lint "$app/Contents/Info.plist"
+codesign --force --sign - "$app"
+codesign --verify --strict "$app"
+echo "완료 · $PWD/$app"
+if [[ "${CI:-}" != true ]]; then open "$app"; fi

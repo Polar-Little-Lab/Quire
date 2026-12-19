@@ -1,0 +1,3731 @@
+import {
+  EditorState,
+  EditorSelection,
+  StateField,
+  StateEffect,
+  Compartment,
+  Transaction,
+} from "@codemirror/state";
+import {
+  EditorView,
+  keymap,
+  lineNumbers,
+  highlightActiveLine,
+  drawSelection,
+  rectangularSelection,
+  crosshairCursor,
+  gutter,
+  GutterMarker,
+  Decoration,
+  highlightSpecialChars,
+  highlightActiveLineGutter,
+} from "@codemirror/view";
+import {
+  history,
+  historyKeymap,
+  defaultKeymap,
+  indentWithTab,
+  undo,
+  redo,
+  toggleComment,
+} from "@codemirror/commands";
+import {
+  selectNextOccurrence,
+  highlightSelectionMatches,
+} from "@codemirror/search";
+import {
+  foldGutter,
+  foldKeymap,
+  syntaxHighlighting,
+  HighlightStyle,
+  bracketMatching,
+  indentOnInput,
+} from "@codemirror/language";
+import { tags as t } from "@lezer/highlight";
+import { javascript } from "@codemirror/lang-javascript";
+import { java } from "@codemirror/lang-java";
+import { python } from "@codemirror/lang-python";
+import { json } from "@codemirror/lang-json";
+import { sql } from "@codemirror/lang-sql";
+import { html } from "@codemirror/lang-html";
+import { xml } from "@codemirror/lang-xml";
+import { css } from "@codemirror/lang-css";
+import { markdown } from "@codemirror/lang-markdown";
+import { MergeView } from "@codemirror/merge";
+import {
+  FilePlus,
+  FolderOpen,
+  Save,
+  Columns2,
+  PanelLeft,
+  Search,
+  Settings2,
+  CircleHelp,
+  Columns3,
+  Replace,
+  Bookmark,
+  Workflow,
+  Activity,
+  Ellipsis,
+  X,
+  ChevronDown,
+  ChevronUp,
+  Play,
+  Square,
+  FileText,
+  BookOpen,
+  ArrowRight,
+  Sun,
+  Moon,
+  Braces,
+  Map as MapIcon,
+  Undo2,
+  Redo2,
+  Files,
+  Info,
+  Check,
+  Plus,
+  SlidersHorizontal,
+  FileCode,
+  Command,
+  PanelRight,
+  Copy,
+  Trash2,
+} from "lucide";
+import { encode, decode, encodings, ends } from "./codec.js";
+import { apply, formatJSON } from "./core.js";
+import { lessons, guide, sample } from "./guide.js";
+const icons = {
+  new: FilePlus,
+  open: FolderOpen,
+  save: Save,
+  split: Columns2,
+  side: PanelLeft,
+  find: Search,
+  settings: Settings2,
+  help: CircleHelp,
+  col: Columns3,
+  replace: Replace,
+  marks: Bookmark,
+  macro: Workflow,
+  tail: Activity,
+  more: Ellipsis,
+  x: X,
+  down: ChevronDown,
+  up: ChevronUp,
+  play: Play,
+  stop: Square,
+  file: FileText,
+  book: BookOpen,
+  right: ArrowRight,
+  sun: Sun,
+  moon: Moon,
+  json: Braces,
+  map: MapIcon,
+  undo: Undo2,
+  redo: Redo2,
+  compare: Files,
+  info: Info,
+  check: Check,
+  plus: Plus,
+  fmt: SlidersHorizontal,
+  code: FileCode,
+  cmd: Command,
+  panel: PanelRight,
+  copy: Copy,
+  del: Trash2,
+};
+const $ = (id) => document.getElementById(id),
+  esc = (s) =>
+    String(s)
+      .replaceAll("&", "&amp;")
+      .replaceAll("<", "&lt;")
+      .replaceAll(">", "&gt;")
+      .replaceAll('"', "&quot;");
+const icon = (k) =>
+  !icons[k]
+    ? ""
+    : '<svg viewBox="0 0 24 24" aria-hidden="true">' +
+      icons[k]
+        .map(
+          ([tag, a]) =>
+            "<" +
+            tag +
+            " " +
+            Object.entries(a)
+              .map(([k, v]) => k + '="' + v + '"')
+              .join(" ") +
+            "/>",
+        )
+        .join("") +
+      "</svg>";
+function btn(id, text = "", ico = "", cls = "", tip = "") {
+  return `<button type="button" data-op="${id}" class="${cls}" title="${esc(tip || text)}" aria-label="${esc(tip || text)}">${icon(ico)}${text}</button>`;
+}
+function select(id, opts, val) {
+  return (
+    '<select aria-label="' +
+    id +
+    '" id="' +
+    id +
+    '">' +
+    opts
+      .map(
+        (x) =>
+          "<option " +
+          (x === val ? "selected" : "") +
+          ">" +
+          esc(x) +
+          "</option>",
+      )
+      .join("") +
+    "</select>"
+  );
+}
+function get(key, fallback) {
+  try {
+    return JSON.parse(localStorage.getItem("quire." + key)) ?? fallback;
+  } catch {
+    return fallback;
+  }
+}
+function set(key, value) {
+  try {
+    localStorage.setItem("quire." + key, JSON.stringify(value));
+  } catch {
+    toast("설정을 이 기기에 기록할 수 없습니다.");
+  }
+}
+const presets = ["Minimal", "Paper", "Professional"],
+  defaults = (theme) => ({
+    theme,
+    nums: theme !== 1,
+    active: theme === 2,
+    wrap: false,
+    tools: theme === 2,
+    side: theme === 1,
+    size: theme === 1 ? 17 : 15,
+    map: false,
+  });
+let pref = get("prefs", { ...defaults(0), mode: "시스템" }),
+  native = window.webkit?.messageHandlers?.quire,
+  system = matchMedia("(prefers-color-scheme:dark)");
+let docs = [],
+  current,
+  views = [],
+  focus = 0,
+  seq = 0,
+  drawer = "",
+  folderFiles = [],
+  searchOpen = false,
+  query = { find: "", replace: "", rx: false, exact: true },
+  hits = [],
+  hit = -1,
+  searchVersion = 0,
+  plans = [],
+  batchUndo = [],
+  record = false,
+  ops = [],
+  macros = get("macros", []),
+  timer,
+  merger,
+  tailTimer,
+  watching,
+  pending = 0,
+  stick = true,
+  activeLesson = 0,
+  taskSerial = 0;
+let workers = new Set();
+function run(p) {
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(
+      new Blob([WORKER_SOURCE], { type: "text/javascript" }),
+    );
+    const worker = new Worker(url);
+    URL.revokeObjectURL(url);
+    const done = (e, v) => {
+      clearTimeout(clock);
+      workers.delete(cancel);
+      worker.terminate();
+      e ? reject(Error(e)) : resolve(v);
+    };
+    const cancel = () => done("작업을 취소했습니다.");
+    const clock = setTimeout(
+      () => done("검색 시간이 3초를 넘었습니다. 패턴을 단순하게 바꿔 보세요."),
+      3000,
+    );
+    workers.add(cancel);
+    worker.onmessage = (e) => done(e.data.error, e.data);
+    worker.onerror = () =>
+      done("검색 엔진을 열 수 없습니다. 최신 브라우저를 사용하세요.");
+    worker.postMessage(p);
+  });
+}
+function toast(t) {
+  $("toast").textContent = t;
+  $("toast").hidden = false;
+  clearTimeout(timer);
+  timer = setTimeout(() => ($("toast").hidden = true), 4000);
+}
+function error(e) {
+  const msg = e.message || String(e);
+  if ($("modal").open) {
+    let el = $("dialogError");
+    if (!el) {
+      el = document.createElement("div");
+      el.id = "dialogError";
+      el.className = "inside warn";
+      $("modal").prepend(el);
+    }
+    el.textContent = msg;
+    return;
+  }
+  toast(msg);
+}
+const langs = {
+  "일반 텍스트": () => [],
+  SQL: sql,
+  JSON: json,
+  Java: java,
+  JavaScript: javascript,
+  TypeScript: () => javascript({ typescript: true }),
+  HTML: html,
+  XML: xml,
+  CSS: css,
+  Python: python,
+  Markdown: markdown,
+};
+const infer = (n) =>
+  ({
+    js: "JavaScript",
+    ts: "TypeScript",
+    java: "Java",
+    sql: "SQL",
+    json: "JSON",
+    xml: "XML",
+    html: "HTML",
+    css: "CSS",
+    md: "Markdown",
+    py: "Python",
+  })[n.toLowerCase().split(".").pop()] || "일반 텍스트";
+const style = HighlightStyle.define([
+  {
+    tag: [t.keyword, t.modifier, t.operatorKeyword, t.controlKeyword],
+    color: "var(--kw)",
+  },
+  { tag: [t.string, t.special(t.string), t.regexp], color: "var(--str)" },
+  {
+    tag: [
+      t.propertyName,
+      t.tagName,
+      t.typeName,
+      t.className,
+      t.function(t.variableName),
+    ],
+    color: "var(--blue)",
+  },
+  { tag: [t.number, t.bool, t.null], color: "var(--num)" },
+  { tag: t.comment, color: "var(--dim)", fontStyle: "italic" },
+]);
+const markChange = StateEffect.define(),
+  marks = StateField.define({
+    create: () => [],
+    update(arr, tr) {
+      if (tr.docChanged)
+        arr = Array.from(
+          new Set(
+            arr.map((n) => tr.state.doc.lineAt(tr.changes.mapPos(n, 1)).from),
+          ),
+        );
+      for (const e of tr.effects) if (e.is(markChange)) arr = e.value;
+      return arr;
+    },
+  });
+const marker = new (class extends GutterMarker {
+  toDOM() {
+    let s = document.createElement("span");
+    s.className = "flag";
+    s.textContent = "◆";
+    return s;
+  }
+})();
+const bookmarks = gutter({
+  class: "bm",
+  lineMarker: (v, l) => (v.state.field(marks).includes(l.from) ? marker : null),
+  lineMarkerChange: (u) => u.startState.field(marks) !== u.state.field(marks),
+  initialSpacer: () => marker,
+  domEventHandlers: {
+    mousedown(v, l) {
+      toggleMark(v, l.from);
+      return true;
+    },
+  },
+});
+const hitChange = StateEffect.define();
+const highlights = StateField.define({
+  create: () => Decoration.none,
+  update(v, tr) {
+    if (tr.docChanged) v = Decoration.none;
+    for (const ef of tr.effects)
+      if (ef.is(hitChange))
+        v = Decoration.set(
+          ef.value
+            .filter((h) => h.to > h.from)
+            .map((h) =>
+              Decoration.mark({ class: "found" }).range(h.from, h.to),
+            ),
+        );
+    return v;
+  },
+  provide: (f) => EditorView.decorations.from(f),
+});
+function config(d) {
+  return [
+    pref.nums ? lineNumbers() : [],
+    bookmarks,
+    foldGutter(),
+    pref.active ? [highlightActiveLine(), highlightActiveLineGutter()] : [],
+    pref.wrap ? EditorView.lineWrapping : [],
+    d.large ? [] : langs[d.lang](),
+    EditorState.readOnly.of(d === watching || !!d.page),
+    EditorView.editable.of(d !== watching && !d.page),
+    EditorView.editorAttributes.of({
+      class: pref.theme === 1 && d.lang === "일반 텍스트" ? "serif" : "",
+    }),
+  ];
+}
+function init(d, text) {
+  d.comp = new Compartment();
+  d.large = text.length > 4000000;
+  d.state = EditorState.create({
+    doc: text,
+    extensions: [
+      history(),
+      marks,
+      highlights,
+      d.comp.of(config(d)),
+      syntaxHighlighting(style),
+      drawSelection(),
+      rectangularSelection(),
+      crosshairCursor(),
+      highlightSpecialChars(),
+      EditorState.allowMultipleSelections.of(true),
+      highlightSelectionMatches(),
+      bracketMatching(),
+      indentOnInput(),
+      keymap.of([
+        { key: "Mod-d", run: selectNextOccurrence },
+        ...defaultKeymap,
+        ...historyKeymap,
+        ...foldKeymap,
+        indentWithTab,
+      ]),
+      EditorView.updateListener.of((u) => {
+        mirror(d, u);
+        if (
+          u.docChanged ||
+          u.selectionSet ||
+          u.startState.field(marks) !== u.state.field(marks)
+        )
+          schedule();
+        if (u.docChanged) {
+          d.rev++;
+          const first = !d.dirty;
+          d.dirty = true;
+          if (first) tabs();
+          if (d === current) {
+            hits = [];
+            hit = -1;
+            searchVersion++;
+            if ($("count")) $("count").textContent = "다시 검색";
+          }
+        }
+        if (u.docChanged || u.selectionSet) status();
+        if ((u.viewportChanged || u.docChanged) && pref.map)
+          requestAnimationFrame(() => drawMap(d));
+      }),
+    ],
+  });
+}
+function make(name, text = "", extra = {}) {
+  const d = {
+    id: ++seq,
+    name,
+    lang: infer(name),
+    enc: "UTF-8",
+    eol: "LF",
+    dirty: false,
+    rev: 0,
+    scroll: 0,
+    ...extra,
+  };
+  init(d, text);
+  docs.push(d);
+  return d;
+}
+const v = () => views[focus]?.view,
+  doc = () => current.state.doc;
+let root = null,
+  zoomed = null,
+  linked = false,
+  syncFrame = false;
+const leaves = (n = root) =>
+  !n ? [] : n.dir ? [...leaves(n.a), ...leaves(n.b)] : [n];
+const activeLeaf = () => leaves()[focus];
+const leaf = (d) => ({ tabs: [d.id], id: d.id, top: d.scroll || 0 });
+const byID = (id) => docs.find((d) => d.id === id);
+function replaceNode(n, target, value) {
+  if (n === target) return value;
+  if (n.dir) {
+    n.a = replaceNode(n.a, target, value);
+    n.b = replaceNode(n.b, target, value);
+  }
+  return n;
+}
+function prune(n) {
+  if (!n.dir) {
+    n.tabs = n.tabs.filter((id) => byID(id));
+    if (!n.tabs.includes(n.id)) {
+      n.id = n.tabs[0];
+      n.top = byID(n.id)?.scroll || 0;
+      delete n.cursor;
+    }
+    return n.id ? n : null;
+  }
+  n.a = prune(n.a);
+  n.b = prune(n.b);
+  return n.a && n.b ? n : n.a || n.b;
+}
+function clearViews() {
+  for (const { d, node, view } of views) {
+    if (node.id === d.id && view.state.doc === d.state.doc) {
+      node.top = view.scrollDOM.scrollTop;
+      node.left = view.scrollDOM.scrollLeft;
+      node.cursor = view.state.selection.main.head;
+      d.scroll = node.top;
+    }
+    view.destroy();
+  }
+  views = [];
+}
+function setZoom(t) {
+  zoomed = t;
+  document
+    .querySelectorAll(".branch,.pane")
+    .forEach((el) =>
+      el.classList.toggle(
+        "mutedPane",
+        !!t && !el.contains($("pane" + leaves().indexOf(t))),
+      ),
+    );
+  document.querySelectorAll(".divider").forEach((el) => (el.hidden = !!t));
+  document
+    .querySelectorAll(".branch")
+    .forEach((el) => el.classList.toggle("expanded", !!t));
+  views.forEach((o) => o.view.requestMeasure());
+}
+function mount() {
+  clearViews();
+  if (!root) root = leaf(current);
+  const ns = leaves();
+  focus = Math.min(focus, ns.length - 1);
+  current = byID(ns[focus].id);
+  for (const d of docs)
+    if (!ns.some((n) => n.tabs.includes(d.id))) ns[focus].tabs.push(d.id);
+  const render = (n) => {
+    if (n.dir)
+      return `<div class="branch ${n.dir}" style="--ratio:${n.r}%">${render(n.a)}<div class="divider" title="드래그로 조절 · 두 번 눌러 균등 분할"></div>${render(n.b)}</div>`;
+    const i = ns.indexOf(n);
+    return `<div class="pane" id="pane${i}" data-pane="${i}"><div class="tabs" id="tabs${i}"></div>${byID(n.id).page ? paging(byID(n.id)) : ""}<div class="canvas"><div class="host" id="host${i}"></div>${pref.map ? '<canvas class="minimap" id="map' + i + '"></canvas>' : ""}</div></div>`;
+  };
+  $("edit").innerHTML = render(root);
+  const bind = (el, n) => {
+    if (!n.dir) return;
+    const grip = el.children[1],
+      set = (r) => {
+        n.r = r;
+        el.style.setProperty("--ratio", r + "%");
+        schedule();
+      };
+    grip.ondblclick = () => set(50);
+    grip.onpointerdown = (e) => {
+      const rect = el.getBoundingClientRect();
+      grip.setPointerCapture(e.pointerId);
+      grip.onpointermove = (m) => {
+        if (m.buttons)
+          set(
+            Math.max(
+              12,
+              Math.min(
+                88,
+                100 *
+                  (n.dir === "horizontal"
+                    ? (m.clientX - rect.left) / rect.width
+                    : (m.clientY - rect.top) / rect.height),
+              ),
+            ),
+          );
+      };
+    };
+    bind(el.children[0], n.a);
+    bind(el.children[2], n.b);
+  };
+  bind($("edit").firstElementChild, root);
+  ns.forEach((node, i) => {
+    const d = byID(node.id);
+    let state = d.state.update({
+      effects: d.comp.reconfigure(config(d)),
+    }).state;
+    if (node.cursor != null && node.cursor !== state.selection.main.head)
+      state = state.update({
+        selection: { anchor: Math.min(state.doc.length, node.cursor) },
+      }).state;
+    if (i === focus || !views.some((x) => x.d === d)) d.state = state;
+    const view = new EditorView({ state, parent: $("host" + i) });
+    views.push({ d, node, view });
+    const num = $("pane" + i).querySelector(".paging input");
+    if (num)
+      num.onchange = () => loadPage(d, Math.floor(+num.value) - 1).catch(error);
+    const top = node.top || 0,
+      left = node.left || 0;
+    view.requestMeasure({
+      read: () => null,
+      write: () => {
+        view.scrollDOM.scrollTop = top;
+        view.scrollDOM.scrollLeft = left;
+      },
+    });
+    view.dom.addEventListener("focusin", () => activate(i));
+    view.scrollDOM.addEventListener("scroll", () => {
+      if (!views.some((x) => x.view === view)) return;
+      const el = view.scrollDOM;
+      if (d === watching) {
+        stick = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
+        if (stick) pending = 0;
+        status();
+      }
+      if (linked && i === focus && !syncFrame) {
+        syncFrame = true;
+        requestAnimationFrame(() => {
+          for (const o of views)
+            if (o.view !== view) o.view.scrollDOM.scrollTop = el.scrollTop;
+          syncFrame = false;
+        });
+      }
+      schedule();
+    });
+    if (pref.map) {
+      $("map" + i).onclick = (e) => {
+        activate(i);
+        gotoLine(
+          Math.ceil((e.offsetY / e.target.clientHeight) * d.state.doc.lines),
+        );
+      };
+      requestAnimationFrame(() => drawMap(d));
+    }
+  });
+  if (zoomed && !ns.includes(zoomed)) zoomed = null;
+  setZoom(zoomed);
+  tabs();
+  status();
+}
+function mirror(d, u) {
+  const active = views[focus]?.view;
+  if (
+    u.docChanged ||
+    u.view === active ||
+    !views.some((o) => o.d === d && o.view === active)
+  )
+    d.state = u.state;
+  if (u.docChanged) refreshFloat(d);
+  if (!u.docChanged && u.startState.field(marks) === u.state.field(marks))
+    return;
+  for (const o of views)
+    if (o.d === d && o.view !== u.view) {
+      const pos = Math.min(
+        u.state.doc.length,
+        u.changes.mapPos(o.view.state.selection.main.head),
+      );
+      const top = o.view.scrollDOM.scrollTop;
+      const state = u.state.update({ selection: { anchor: pos } }).state;
+      o.view.setState(state);
+      o.view.scrollDOM.scrollTop = top;
+      if (o.view === active) d.state = state;
+    }
+}
+function activate(i) {
+  if (i === focus || !views[i]) return;
+  focus = i;
+  current = views[i].d;
+  current.state = views[i].view.state;
+  if (zoomed) setZoom(views[i].node);
+  resetSearch();
+  closeDrawer();
+  tabs();
+  status();
+}
+function switchTo(d, split = false) {
+  if (!d) return;
+  if (split) return splitAt(d, activeLeaf(), "right", true);
+  const node =
+    leaves().find((n) => n.tabs.includes(d.id) && n === activeLeaf()) ||
+    leaves().find((n) => n.tabs.includes(d.id)) ||
+    activeLeaf();
+  if (!node) return;
+  const old = byID(node.id);
+  if (
+    (d.file || d.token || d.page) &&
+    old !== d &&
+    old &&
+    !old.dirty &&
+    !old.pin &&
+    !old.file &&
+    !old.token &&
+    !old.restored &&
+    !old.state.doc.length &&
+    /^제목 없음/.test(old.name) &&
+    !leaves().some((x) => x !== node && x.tabs.includes(old.id)) &&
+    floating?.d !== old
+  ) {
+    node.tabs = node.tabs.filter((id) => id !== old.id);
+    docs = docs.filter((x) => x !== old);
+  }
+  if (old === watching && old !== d) stopTail();
+  if (node.id !== d.id) {
+    const prev = views.find((x) => x.node === node);
+    if (prev) prev.d.scroll = prev.view.scrollDOM.scrollTop;
+    node.top = d.scroll || 0;
+    node.left = 0;
+    delete node.cursor;
+  }
+  node.id = d.id;
+  if (!node.tabs.includes(d.id)) node.tabs.push(d.id);
+  focus = leaves().indexOf(node);
+  current = d;
+  zoomed = null;
+  resetSearch();
+  closeDrawer();
+  mount();
+  v().focus();
+}
+function splitAt(d, node, edge = "right", keep = false) {
+  if (!node || !d) return;
+  if (d.page && node.id === d.id)
+    throw Error("대용량 창은 복제할 수 없습니다.");
+  const source =
+    leaves().find((n) => n !== node && n.tabs.includes(d.id)) || node;
+  if (!keep && (source !== node || source.tabs.length > 1)) {
+    source.tabs = source.tabs.filter((id) => id !== d.id);
+    if (source.id === d.id) {
+      source.id = source.tabs[0];
+      source.top = 0;
+      delete source.cursor;
+    }
+    root = prune(root);
+  }
+  const next = leaf(d),
+    first = ["left", "top"].includes(edge);
+  if (edge === "center") {
+    if (!node.tabs.includes(d.id)) node.tabs.push(d.id);
+    node.id = d.id;
+    delete node.cursor;
+    node.top = d.scroll || 0;
+  } else
+    root = replaceNode(root, node, {
+      dir: ["top", "bottom"].includes(edge) ? "vertical" : "horizontal",
+      r: 50,
+      a: first ? next : node,
+      b: first ? node : next,
+    });
+  zoomed = null;
+  focus = leaves().indexOf(keep ? node : edge === "center" ? node : next);
+  current = byID(activeLeaf().id);
+  resetSearch();
+  closeDrawer();
+  mount();
+  v().focus();
+}
+function mergePane(node) {
+  const ns = leaves();
+  if (ns.length < 2) return;
+  const sibling = ns[ns.indexOf(node) === 0 ? 1 : ns.indexOf(node) - 1];
+  sibling.tabs = [...new Set([...sibling.tabs, ...node.tabs])];
+  node.tabs = [];
+  root = prune(root);
+  focus = leaves().indexOf(sibling);
+  zoomed = null;
+  resetSearch();
+  mount();
+  v().focus();
+}
+function newDoc() {
+  switchTo(make("제목 없음 " + (seq + 1)));
+}
+function closeDoc(d, all = false) {
+  if (!d) return;
+  const group = activeLeaf();
+  if (
+    !all &&
+    group.tabs.includes(d.id) &&
+    leaves().some((n) => n !== group && n.tabs.includes(d.id))
+  ) {
+    group.tabs = group.tabs.filter((id) => id !== d.id);
+    root = prune(root);
+    mount();
+    return;
+  }
+  if (d.dirty && !confirm("“" + d.name + "”의 미저장 변경을 버리고 닫을까요?"))
+    return;
+  if (floating?.d === d) closeFloat();
+  if (watching === d) stopTail();
+  if (!d.dirty && !d.page && !d.changedDuringTail) remember(d);
+  docs = docs.filter((x) => x !== d);
+  root = prune(root);
+  if (!root) root = leaf(docs[0] || make("제목 없음 " + (seq + 1)));
+  closeDrawer();
+  resetSearch();
+  mount();
+}
+let floating = null;
+function closeFloat() {
+  const x = floating;
+  floating = null;
+  if (x && !x.win.closed) x.win.close();
+}
+function refreshFloat(d) {
+  const f = floating;
+  if (!f || f.d !== d || f.win.closed) return;
+  const text = d.state.doc.toString();
+  if (f.area.value !== text) {
+    const pos = f.area.selectionStart;
+    f.area.value = text;
+    f.area.setSelectionRange(pos, pos);
+  }
+  f.win.document.title = d.name + (d.dirty ? " •" : "") + " — Quire";
+}
+function detach() {
+  if (current.page || current === watching)
+    throw Error("읽기 전용 창은 별도로 편집할 수 없습니다.");
+  const d = current;
+  if (floating?.d === d && !floating.win.closed) {
+    floating.win.focus();
+    return;
+  }
+  closeFloat();
+  const w = window.open("", "_blank", "popup,width=820,height=620");
+  if (!w) throw Error("새 창이 차단됐습니다. 이 파일의 팝업을 허용하세요.");
+  const t = w.document;
+  t.body.style.cssText =
+    "margin:0;display:flex;flex-direction:column;height:100vh;background:" +
+    getComputedStyle(document.body).getPropertyValue("--bg") +
+    ";color:" +
+    getComputedStyle(document.body).getPropertyValue("--text") +
+    ";font:14px system-ui";
+  const head = t.createElement("header"),
+    label = t.createElement("strong"),
+    saveBtn = t.createElement("button");
+  head.style.cssText =
+    "display:flex;align-items:center;gap:18px;padding:14px 20px;border-bottom:1px solid #9996";
+  label.textContent = d.name + "　 ·　 원본 탭과 동기화";
+  saveBtn.textContent = "저장";
+  saveBtn.style.cssText = "margin-left:auto;padding:5px 12px";
+  head.append(label, saveBtn);
+  const area = t.createElement("textarea");
+  area.spellcheck = false;
+  area.style.cssText =
+    "padding:22px;flex:1;border:0;resize:none;outline:0;background:transparent;color:inherit;font:" +
+    pref.size +
+    "px/1.7 Menlo,monospace";
+  t.body.replaceChildren(head, area);
+  floating = { d, win: w, area };
+  refreshFloat(d);
+  area.oninput = () => {
+    if (!docs.includes(d) || watching === d || floating?.d !== d) {
+      area.readOnly = true;
+      return;
+    }
+    const changes = { from: 0, to: d.state.doc.length, insert: area.value };
+    const target = views.find((o) => o.d === d);
+    if (target)
+      target.view.dispatch({
+        changes,
+        selection: { anchor: area.selectionStart },
+      });
+    else {
+      d.state = d.state.update({
+        changes,
+        selection: { anchor: area.selectionStart },
+      }).state;
+      d.dirty = true;
+      d.rev++;
+      tabs();
+    }
+    refreshFloat(d);
+  };
+  saveBtn.onclick = () => {
+    if (!docs.includes(d)) return;
+    switchTo(d);
+    go("save");
+  };
+  area.onkeydown = (e) => {
+    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "s") {
+      e.preventDefault();
+      saveBtn.click();
+    }
+  };
+  area.focus();
+}
+window.addEventListener("pagehide", closeFloat);
+function tabOptions() {
+  modal(
+    "탭 관리",
+    '<div class="inside choices"><input id="tabQuery" placeholder="파일 이름 검색" aria-label="파일 이름 검색">' +
+      btn("pin", current.pin ? "고정 해제" : "현재 탭 고정", "marks") +
+      btn("popout", "별도 창에서 편집", "panel") +
+      btn("closeClean", "고정되지 않은 저장된 탭 닫기", "x") +
+      "<hr>" +
+      docs
+        .map((x) =>
+          btn(
+            "jump:" + x.id,
+            esc(x.name) + (x.dirty ? " •" : ""),
+            x.pin ? "marks" : "file",
+          ),
+        )
+        .join("") +
+      "</div>",
+  );
+  $("tabQuery").oninput = (e) =>
+    $("modal")
+      .querySelectorAll('[data-op^="jump:"]')
+      .forEach(
+        (b) =>
+          (b.hidden = !b.textContent
+            .toLowerCase()
+            .includes(e.target.value.toLowerCase())),
+      );
+  $("tabQuery").focus();
+}
+
+function paneMenu() {
+  const choices = docs
+    .filter((x) => x !== current && !x.page)
+    .map((d) => btn("pairSplit:" + d.id, esc(d.name), "file"))
+    .join("");
+  modal(
+    "화면 분할",
+    '<div class="inside choices">' +
+      btn("addRight", "오른쪽에 새 문서", "split") +
+      btn("addBelow", "아래에 새 문서", "col") +
+      (!current.page
+        ? btn("clone", "현재 문서 복제 · 오른쪽", "copy") +
+          btn("cloneDown", "현재 문서 복제 · 아래", "copy")
+        : "") +
+      (views.length > 1
+        ? btn("zoom", zoomed ? "전체 영역 복원" : "현재 영역 최대화", "panel") +
+          btn(
+            "linkScroll",
+            linked ? "스크롤 동기화 끄기" : "스크롤 동기화 켜기",
+            "check",
+          ) +
+          btn("merge", "현재 영역 합치기", "x")
+        : "") +
+      (choices ? "<hr><small>오른쪽에 열기</small>" + choices : "") +
+      note(
+        "탭을 편집 영역의 가장자리에 끌어 놓으세요. F6으로 영역 이동, ⇧⌘Enter로 확대합니다.",
+      ) +
+      "</div>",
+  );
+}
+
+function drawMap(d) {
+  let i = views.findIndex((o) => o.d === d),
+    c = $("map" + i);
+  if (!c || !pref.map) return;
+  let w = (c.width = 86),
+    h = (c.height = c.clientHeight),
+    g = c.getContext("2d"),
+    t = d.state.doc,
+    n = t.lines,
+    span = Math.min(h / 2, n);
+  g.fillStyle = getComputedStyle(document.body).getPropertyValue("--dim");
+  g.globalAlpha = 0.52;
+  for (let j = 0; j < span; j++) {
+    let l = t.line(1 + Math.floor((j * n) / span));
+    g.fillRect(5, (j * h) / span, Math.min(73, l.length * 1.4), 1);
+  }
+  g.globalAlpha = 0.22;
+  g.fillRect(
+    0,
+    (h * (t.lineAt(views[i].view.viewport.from).number - 1)) / n,
+    w,
+    Math.max(
+      4,
+      ((t.lineAt(views[i].view.viewport.to).number -
+        t.lineAt(views[i].view.viewport.from).number +
+        1) *
+        h) /
+        n,
+    ),
+  );
+}
+
+function tabs() {
+  schedule();
+  const item = (d, active, side = false) =>
+    `<div draggable="true" data-doc="${d.id}" class="tab ${active ? "chosen" : ""}">${btn("tab:" + d.id, esc(d.name), d.pin ? "marks" : side ? "file" : "", "filename", d.name)}${d.dirty ? '<i class="dirty"></i>' : ""}${btn("close:" + d.id, "", "x", "tiny", "닫기")}</div>`;
+  views.forEach(({ d }, i) => {
+    $("pane" + i).classList.toggle("focus", i === focus);
+    $("tabs" + i).innerHTML =
+      views[i].node.tabs
+        .map(byID)
+        .filter(Boolean)
+        .sort((a, b) => Number(!!b.pin) - Number(!!a.pin))
+        .map((x) => item(x, x === d))
+        .join("") +
+      btn("new", "", "plus", "", "새 문서") +
+      btn("paneMenu", "", "split", "end", "분할 및 복제") +
+      (views.length > 1 ? btn("merge", "", "x", "", "영역 합치기") : "");
+    const a = $("tabs" + i).querySelector(".chosen");
+    if (a) {
+      const p = a.parentNode;
+      if (
+        a.offsetLeft < p.scrollLeft ||
+        a.offsetLeft + a.offsetWidth > p.scrollLeft + p.clientWidth
+      )
+        p.scrollLeft = a.offsetLeft;
+    }
+  });
+  $("files").innerHTML =
+    "<h5>열린 문서　" +
+    docs.length +
+    "</h5>" +
+    docs.map((d) => item(d, d === current, true)).join("") +
+    "<hr>" +
+    btn("tree", "폴더 열기", "open") +
+    explorer() +
+    btn("folder", "폴더에서 찾기", "search") +
+    btn("demo", "연습용 파일 열기", "book") +
+    btn("recovery", "세션과 복구", "undo");
+  $("title").textContent = current.name + (current.dirty ? " •" : "");
+  document.title = current.name + " — Quire";
+}
+function status() {
+  if (!current) return;
+  const s = current.state,
+    m = s.selection.main,
+    l = s.doc.lineAt(m.head);
+  $("status").innerHTML =
+    btn(
+      "recovery",
+      !auto
+        ? "복구 꺼짐"
+        : storeError
+          ? "복구 오류"
+          : storedAt
+            ? "복구본 " +
+              new Date(storedAt).toLocaleTimeString("ko-KR", { hour12: false })
+            : "자동 복구",
+      "undo",
+      storeError ? "warn" : "",
+      storeError || "세션과 복구",
+    ) +
+    btn("language", current.lang, "code") +
+    (current.large ? "경량 모드" : "") +
+    (record ? btn("record", "기록 중 · " + ops.length, "stop", "record") : "") +
+    (watching
+      ? btn("tailmenu", stick ? "추적 중" : "새 행 " + pending, "tail", "pill")
+      : "") +
+    '<span class="end"></span>' +
+    btn(
+      "goto",
+      s.selection.ranges.length > 1
+        ? s.selection.ranges.length + "개 선택"
+        : l.number +
+            "행 " +
+            (m.head - l.from + 1) +
+            "열" +
+            (m.empty ? "" : " · " + (m.to - m.from) + "자"),
+    ) +
+    btn("format", current.enc) +
+    btn("format", current.eol) +
+    btn("wrap", pref.wrap ? "줄바꿈 켬" : "줄바꿈 끔");
+}
+function look() {
+  const dark =
+    pref.mode === "다크" || (pref.mode === "시스템" && system.matches);
+  document.body.className =
+    "t" +
+    pref.theme +
+    (dark ? " dark" : "") +
+    (pref.side ? " side" : "") +
+    (pref.tools ? " full" : "");
+  document.body.style.setProperty("--size", pref.size + "px");
+  $("nav").innerHTML =
+    '<div class="logo"><b>Q</b>Quire</div>' +
+    btn("side", "", "side", "", "문서 목록") +
+    btn("tabOptions", "", "compare", "", "탭 관리") +
+    btn("new", "", "new", "", "새 문서") +
+    btn("open", "", "open", "", "열기") +
+    btn("save", "", "save", "", "저장") +
+    '<strong id="title"></strong><span class="end"></span>' +
+    btn("find", "", "find", "", "찾기") +
+    btn("split", "", "split", "", "화면 분할") +
+    btn("help", "가이드", "help") +
+    btn("settings", "", "settings", "", "설정") +
+    btn("more", "", "more", "", "모든 명령");
+  $("tools").innerHTML = [
+    ["col", "열 편집"],
+    ["replace", "바꾸기"],
+    ["folder", "파일 검색", "find"],
+    ["macro", "매크로"],
+    ["marks", "북마크"],
+    ["tailmenu", "모니터링", "tail"],
+    ["compare", "비교"],
+    ["extras", "편집 도구", "json"],
+    ["map", "문서 맵"],
+  ]
+    .map(([id, label, ic]) => btn(id, label, ic || id))
+    .join("");
+  set("prefs", pref);
+  mount();
+}
+system.onchange = look;
+function gotoLine(n) {
+  if (!n) return;
+  const pos = doc().line(Math.max(1, Math.min(doc().lines, +n || 1))).from;
+  v().dispatch({ selection: { anchor: pos }, scrollIntoView: true });
+  v().focus();
+}
+function show(id, name, body, help = "") {
+  drawer = id;
+  $("drawer").hidden = false;
+  $("drawer").innerHTML =
+    '<div class="dh"><h3>' +
+    name +
+    "</h3>" +
+    btn("help:" + help, "", "help", "", "사용법") +
+    btn("dismiss", "", "x", "", "닫기") +
+    '</div><div class="inside">' +
+    body +
+    "</div>";
+}
+function closeDrawer() {
+  if (drawer === "stream") {
+    stopStream();
+    streamed = null;
+  }
+  drawer = "";
+  $("drawer").hidden = true;
+  $("drawer").innerHTML = "";
+}
+function modal(name, body, wide = false) {
+  $("modal").className = wide ? "wide" : "";
+  $("modal").innerHTML =
+    '<div class="dh"><h3>' +
+    name +
+    "</h3>" +
+    btn("hide", "", "x", "", "닫기") +
+    "</div>" +
+    body;
+  if (!$("modal").open) $("modal").showModal();
+}
+function hide() {
+  if (merger) {
+    merger.destroy();
+    merger = null;
+  }
+  $("modal").close();
+  $("modal").innerHTML = "";
+  v()?.focus();
+}
+const field = (title, content) =>
+  '<label class="form">' + title + content + "</label>";
+const check = (id, name, on) =>
+  `<label class="tick"><input type="checkbox" id="${id}" ${on ? "checked" : ""}>${name}</label>`;
+const note = (t) => '<p class="note">' + t + "</p>";
+const action = (id, text) => btn(id, text, "", "primary");
+function change(changes) {
+  if (current.page) throw Error("읽기 전용입니다.");
+  if (current === watching) throw Error("먼저 모니터링을 중지하세요.");
+  const mapped = current.state.changes(changes);
+  const head = mapped.mapPos(current.state.selection.main.head, 1);
+  v().dispatch({
+    changes: mapped,
+    selection: { anchor: head },
+    userEvent: "input.quire",
+  });
+}
+function recordOp(o) {
+  if (record) {
+    ops.push(o);
+    status();
+  }
+}
+
+function help(page = "연습장", custom = false) {
+  if (!guide[page]) page = "연습장";
+  const links = ["연습장", ...Object.keys(guide)]
+    .map((n) =>
+      btn(
+        "help:" + n,
+        n,
+        n === "연습장" ? "play" : "book",
+        n === page ? "chosen" : "",
+      ),
+    )
+    .join("");
+  const body =
+    page === "연습장"
+      ? `<h2>찾기와 바꾸기 연습장</h2>${note("여기서는 연습용 텍스트만 바뀝니다. 예제를 고르거나 직접 수정해 보세요.")}
+ ${select(
+   "example",
+   lessons.map((l) => l[0]),
+   lessons[activeLesson][0],
+ )}<div id="explain"></div>
+ <div class="duo">${field("찾기", '<input id="pattern" spellcheck="false">')}${field("바꾸기", '<input id="sub" spellcheck="false">')}</div>
+ <div class="row">${check("isrx", "정규식", true)}${check("iscase", "대소문자 구분", true)}${btn("help:정규식 기준", "문법 보기", "info", "end")}</div>
+ <div class="duo">${field("연습용 원문", '<textarea id="exercise" spellcheck="false"></textarea>')}${field("예상 결과", '<pre id="result"></pre>')}</div>
+ <div class="row"><span id="demoCount" aria-live="polite"></span>${btn("lessonReset", "초기화", "", "end")}${action("use", "내 문서의 찾기 창으로")}</div>`
+      : "<h2>" +
+        page +
+        "</h2>" +
+        guide[page]
+          .map(([t, b]) => "<h4>" + esc(t) + "</h4>" + note(esc(b)))
+          .join("") +
+        btn("help:", "연습장 열기", "play", "primary");
+  modal(
+    "가이드 및 FAQ",
+    '<div class="lesson"><aside>' +
+      links +
+      '</aside><div class="lessonbody">' +
+      body +
+      "</div></div>",
+    true,
+  );
+  if (page === "연습장") {
+    $("example").onchange = () => {
+      activeLesson = $("example").selectedIndex;
+      lesson();
+    };
+    for (let id of ["pattern", "sub", "exercise", "isrx", "iscase"])
+      $(id).oninput = tryLesson;
+    lesson(custom);
+  }
+}
+const explainTokens = [
+  [["PAID", "같은 글자를 찾음"]],
+  [
+    ["[^0-9]", "숫자 이외"],
+    ["+", "하나 이상"],
+    ["빈칸", "삭제"],
+  ],
+  [
+    ["tx=", "그대로 찾기"],
+    ["( )", "첫 번째 묶음"],
+    ["[0-9]+", "연속된 숫자"],
+    ["$1", "기억한 숫자"],
+  ],
+  [
+    ["^", "행 시작"],
+    [".*", "글자 0개 이상"],
+    ["ERROR", "찾는 단어"],
+    ["$", "행 끝"],
+  ],
+  [
+    ["([^,\\n]+)", "쉼표 전후 값"],
+    ["$2", "두 번째 값"],
+    ["$1", "첫 번째 값"],
+  ],
+  [
+    ["\\.", "마침표"],
+    ["log", "글자 그대로"],
+    ["$", "행 끝"],
+  ],
+  [
+    ["^", "행 시작"],
+    ["([0-9]+)", "숫자 묶음"],
+    ["$", "행 끝"],
+    ["$1", "꺼내 쓸 값"],
+  ],
+];
+function lesson(custom = false) {
+  const [, f, r, rx, s, exp] = lessons[activeLesson];
+  $("pattern").value = custom ? query.find : f;
+  $("sub").value = custom ? query.replace : r;
+  $("isrx").checked = custom ? query.rx : rx;
+  $("iscase").checked = custom ? query.exact : true;
+  $("exercise").value = s;
+  $("explain").textContent = custom
+    ? "현재 검색식을 연습용 원문에서 확인합니다."
+    : exp;
+  if (!custom)
+    $("explain").innerHTML +=
+      '<div class="tokens">' +
+      explainTokens[activeLesson]
+        .map(
+          ([symbol, meaning]) =>
+            "<span><code>" + esc(symbol) + "</code>" + meaning + "</span>",
+        )
+        .join("") +
+      "</div>";
+  tryLesson();
+}
+function demoQuery() {
+  return {
+    find: $("pattern").value,
+    replace: $("sub").value,
+    rx: $("isrx").checked,
+    exact: $("iscase").checked,
+  };
+}
+let demoID = 0;
+async function tryLesson() {
+  let id = ++demoID,
+    el = $("result"),
+    c = $("demoCount");
+  $("modal").querySelector("[data-op=use]").disabled = true;
+  try {
+    const { output, result } = await run({
+      ...demoQuery(),
+      text: $("exercise").value,
+      demo: true,
+    });
+    if (id !== demoID) return;
+    if (!el.isConnected) return;
+    $("modal").querySelector("[data-op=use]").disabled = !$("pattern").value;
+    el.textContent = output;
+    c.textContent = result.length + "건 일치";
+    c.className = "";
+  } catch (e) {
+    if (id === demoID) {
+      el.textContent = "";
+      c.textContent = e.message;
+      c.className = "warn";
+    }
+  }
+}
+function resetSearch() {
+  searchVersion++;
+  hits = [];
+  hit = -1;
+  for (let x of views) x.view.dispatch({ effects: hitChange.of([]) });
+  if ($("count")) $("count").textContent = "";
+}
+function findBar(repl = false) {
+  searchOpen = true;
+  const el = $("findbar");
+  el.hidden = false;
+  el.innerHTML = `<div class="row">${btn("reveal", "", "down", "", "바꾸기 표시 전환")}<input id="needle" placeholder="찾을 내용" aria-label="찾을 내용" spellcheck="false" value="${esc(query.find)}">${btn("case", "Aa", "", query.exact ? "chosen" : "", "대소문자 구분")}${btn("regex", ".* 정규식", "", query.rx ? "chosen" : "", "정규식 사용")}<small id="count"></small>${btn("prev", "", "up", "", "이전")}${btn("next", "", "down", "", "다음")}${btn("practice", "연습", "help")}${btn("endfind", "", "x", "", "닫기")}</div>
+ <div id="replacebar" class="row" ${repl ? "" : "hidden"}><textarea id="substitute" rows="1" placeholder="바꿀 내용" aria-label="바꿀 내용"></textarea>${btn("one", "한 건 바꾸기")}${action("all", "모두 바꾸기")}${btn("folder", "파일 검색")}</div>`;
+  $("substitute").value = query.replace;
+  const input = () => {
+    query.find = $("needle").value;
+    query.replace = $("substitute").value;
+    resetSearch();
+  };
+  $("needle").oninput = $("substitute").oninput = input;
+  $("needle").onkeydown = (e) => {
+    if (e.key === "Enter" && !e.isComposing) go(e.shiftKey ? "prev" : "next");
+  };
+  $("needle").focus();
+  $("needle").select();
+}
+function endfind() {
+  searchOpen = false;
+  $("findbar").hidden = true;
+  resetSearch();
+  v().focus();
+}
+async function search() {
+  if (!query.find) throw Error("찾을 내용을 입력하세요.");
+  let id = ++searchVersion;
+  $("count").textContent = "검색 중";
+  try {
+    let { result } = await run({ ...query, text: doc().toString() });
+    if (id !== searchVersion) return false;
+    hits = result;
+    hit = -1;
+    v().dispatch({ effects: hitChange.of(result) });
+    $("count").textContent = hits.length + "건";
+    return hits.length > 0;
+  } catch (e) {
+    if ($("count")) $("count").textContent = "오류";
+    throw e;
+  }
+}
+async function nextHit(dir) {
+  if (!hits.length && !(await search())) return;
+  if (hit < 0) {
+    hit = hits.findIndex((x) => x.from >= current.state.selection.main.head);
+    if (hit < 0) hit = 0;
+    if (dir < 0) hit = (hit + hits.length - 1) % hits.length;
+  } else hit = (hit + dir + hits.length) % hits.length;
+  let h = hits[hit];
+  v().dispatch({
+    selection: { anchor: h.from, head: h.to },
+    scrollIntoView: true,
+  });
+  $("count").textContent = hit + 1 + " / " + hits.length;
+}
+function col() {
+  const s = current.state.selection,
+    main = s.main,
+    from = doc().lineAt(main.from).number,
+    to = doc().lineAt(Math.max(main.from, main.to - 1)).number;
+  const ranges =
+    s.ranges.length > 1
+      ? s.ranges
+      : Array.from({ length: to - from + 1 }, (_, i) => doc().line(from + i));
+  show(
+    "col",
+    "열 편집",
+    `<small>${ranges.length}개 영역 선택</small>${field("작업", select("colmode", ["앞에 추가", "뒤에 추가", "번호 매기기", "내용 교체"], "앞에 추가"))}${field("삽입할 값 · 번호는 시작값", '<input id="colvalue" placeholder="예시  KR-">')}<h4>결과 미리보기</h4><pre id="colprev"></pre>${action("applyCol", ranges.length + "개 영역에 적용")}${note("여러 줄을 선택하면 각 행 전체에, 여러 커서를 두면 각각 선택한 부분에 적용합니다.")}`,
+    "열 편집",
+  );
+  const state = current.state,
+    mode = $("colmode"),
+    val = $("colvalue");
+  function edits(preview) {
+    let m = mode.value;
+    if (m === "번호 매기기" && !Number.isSafeInteger(Number(val.value || 1)))
+      throw Error("시작값에 정수를 입력하세요.");
+    return (preview ? ranges.slice(0, 4) : ranges).map(({ from, to }, i) => {
+      const old = state.sliceDoc(from, to),
+        insert =
+          m === "앞에 추가"
+            ? val.value + old
+            : m === "뒤에 추가"
+              ? old + val.value
+              : m === "번호 매기기"
+                ? Number(val.value || 1) + i + " " + old
+                : val.value;
+      return { from, to, insert };
+    });
+  }
+  const update = () => {
+    try {
+      $("colprev").textContent = edits(true)
+        .map((o) => o.insert)
+        .join("\n");
+    } catch (e) {
+      $("colprev").textContent = e.message;
+    }
+  };
+  mode.onchange = val.oninput = update;
+  update();
+  val.focus();
+  $("drawer").querySelector(".primary").onclick = () => {
+    try {
+      if (state.doc !== doc())
+        throw Error("본문이 변경됐습니다. 열 편집을 다시 여세요.");
+      change(edits(false));
+      recordOp({
+        kind: "col",
+        mode: mode.value,
+        value: mode.value === "번호 매기기" ? val.value || "1" : val.value,
+      });
+      closeDrawer();
+      v().focus();
+    } catch (e) {
+      error(e);
+    }
+  };
+}
+function toggleMark(view, pos) {
+  const arr = view.state.field(marks);
+  view.dispatch({
+    effects: markChange.of(
+      arr.includes(pos)
+        ? arr.filter((n) => n !== pos)
+        : [...arr, pos].sort((a, b) => a - b),
+    ),
+  });
+  if (drawer === "marks") markPane();
+}
+function markPane() {
+  let a = current.state.field(marks);
+  show(
+    "marks",
+    "북마크",
+    btn("toggle", "현재 행 토글", "marks") +
+      btn("markall", "검색 결과 표시", "find") +
+      btn("nextmark", "다음 행 · F2", "down") +
+      btn("copymarks", "표시한 행 복사", "copy") +
+      btn("delmarks", "표시한 행 삭제", "del") +
+      btn("clear", "모두 해제") +
+      "<hr><small>" +
+      a.length +
+      "개 행</small>" +
+      a
+        .slice(0, 250)
+        .map((n) => {
+          const l = doc().lineAt(n);
+          return btn(
+            "line:" + l.number,
+            l.number + "　" + esc(l.text.slice(0, 34)),
+          );
+        })
+        .join(""),
+    "반복 작업",
+  );
+}
+function macroPane() {
+  show(
+    "macro",
+    "매크로",
+    btn(
+      "record",
+      record ? "기록 종료" : "새 기록 시작",
+      record ? "stop" : "macro",
+      "primary",
+    ) +
+      note(
+        "열 편집 · 모두 바꾸기 · 아래 행 명령을 기록합니다. 직접 입력한 키는 포함되지 않습니다.",
+      ) +
+      btn("trim", "행 끝 공백 제거") +
+      btn("sort", "행 정렬") +
+      btn("unique", "중복 행 제거") +
+      "<hr><h4>기록한 동작 " +
+      ops.length +
+      "개</h4>" +
+      ops
+        .map((o, i) => "<p>" + esc(i + 1 + ". " + opName(o)) + "</p>")
+        .join("") +
+      (ops.length
+        ? btn("macroPlay", "선택 또는 전체 재생", "play", "primary") +
+          btn("macroSave", "이름으로 저장", "save")
+        : "") +
+      "<h4>저장한 매크로</h4>" +
+      macros
+        .map(
+          (m, i) =>
+            '<div class="row">' +
+            btn("load:" + i, esc(m.name), "macro") +
+            btn("remove:" + i, "", "del", "end", "삭제") +
+            "</div>",
+        )
+        .join("") +
+      note("검색식과 입력값이 로컬 설정에 저장됩니다."),
+    "반복 작업",
+  );
+}
+const opName = (o) =>
+  o.kind === "rx"
+    ? o.find + " → " + o.replace
+    : o.kind === "col"
+      ? o.mode + " " + o.value
+      : { trim: "행 끝 정리", sort: "행 정렬", unique: "중복 제거" }[o.kind];
+async function play(list) {
+  const d = current,
+    s = d.state,
+    m = s.selection.main,
+    from = m.empty ? 0 : Math.min(m.from, m.to),
+    to = m.empty ? s.doc.length : Math.max(m.from, m.to);
+  const { result } = await run({ text: s.sliceDoc(from, to), ops: list });
+  if (current !== d || doc() !== s.doc)
+    throw Error("문서가 변경되어 취소했습니다.");
+  change({ from, to, insert: result });
+  toast("완료 · 실행 취소로 복원할 수 있습니다.");
+}
+function formatPane() {
+  show(
+    "format",
+    "인코딩 및 개행",
+    note("현재 형식　" + current.enc + " · " + current.eol) +
+      field("인코딩", select("enc", encodings, current.enc)) +
+      field("줄바꿈", select("eol", Object.keys(ends), current.eol)) +
+      note(
+        "문서에 적용한 뒤 저장해야 파일 형식이 바뀝니다. 표현할 수 없는 글자가 있으면 중단합니다.",
+      ) +
+      action("setformat", "저장 형식 적용") +
+      (current.bytes
+        ? "<hr>" +
+          btn("reread", "마지막 파일 바이트 다시 읽기") +
+          note(
+            "글자가 깨졌을 때만 선택하세요. 저장하지 않은 수정은 사라집니다.",
+          )
+        : "") +
+      '<p class="warn" id="formaterr"></p>',
+    "파일과 검색",
+  );
+}
+function settings() {
+  modal(
+    "설정 · 테마 및 모양",
+    `<div class="settings"><div class="cards">${presets.map((x, i) => `<button class="card c${i} ${pref.theme === i ? "sel" : ""}" data-op="theme:${i}"><span><i></i><b></b></span>${"ABC"[i]}　${x}</button>`).join("")}</div>
+ ${field("화면 모드", select("mode", ["시스템", "라이트", "다크"], pref.mode))}
+ ${field(
+   "본문 글자 크기",
+   select(
+     "size",
+     Array.from({ length: 17 }, (_, i) => i + 11),
+     pref.size,
+   ),
+ )}
+ <div class="duo">${Object.entries({
+   side: "문서 목록",
+   tools: "도구 막대",
+   nums: "행 번호",
+   active: "현재 행 강조",
+   wrap: "자동 줄바꿈",
+   map: "문서 맵",
+ })
+   .map(([k, l]) => check(k, l, pref[k]))
+   .join("")}</div>
+ ${note("테마를 고르면 해당 레이아웃 기본값이 적용됩니다. 아래 항목을 개별적으로 바꿀 수 있어요.")}<div class="row">${btn("reset", "기본값 복원")}<span class="end"></span>${action("hide", "완료")}</div></div>`,
+  );
+  for (let k of [
+    "mode",
+    "size",
+    "side",
+    "tools",
+    "nums",
+    "active",
+    "wrap",
+    "map",
+  ])
+    $(k).onchange = (e) => {
+      pref[k] =
+        k === "size"
+          ? +e.target.value
+          : k === "mode"
+            ? e.target.value
+            : e.target.checked;
+      look();
+    };
+}
+
+async function readFile(file) {
+  if (file.size > 33554432) throw Error(file.name + " · 32 MiB 한도 초과");
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  const { text, ...fmt } = decode(bytes);
+  return { name: file.name, text, bytes, file, ...fmt };
+}
+function addFile(f) {
+  const { name, text, ...rest } = f;
+  return make(name, text, rest);
+}
+async function opened(files) {
+  let last,
+    errs = [],
+    total = 0;
+  for (let file of files) {
+    if (file.size > MAX_EDIT) {
+      try {
+        last = await largeOpen({ file, size: file.size, name: file.name });
+      } catch {
+        errs.push("UTF-8 대용량 파일을 읽을 수 없습니다.");
+      }
+      continue;
+    }
+    if ((total += file.size) > 67108864) {
+      errs.push("한 번에 64 MiB까지만 엽니다.");
+      break;
+    }
+    try {
+      last = addFile(await readFile(file));
+    } catch (e) {
+      errs.push(file.name + " · " + e.message);
+    }
+  }
+  if (last) switchTo(last);
+  if (errs.length) toast(errs.slice(0, 2).join(" / "));
+}
+function b64(bytes) {
+  let s = "";
+  for (let i = 0; i < bytes.length; i += 32768)
+    s += String.fromCharCode(...bytes.subarray(i, i + 32768));
+  return btoa(s);
+}
+function un64(s) {
+  return Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
+}
+const saves = new Map();
+function save(as = false) {
+  if (current.page) throw Error("일부만 읽은 문서는 저장할 수 없습니다.");
+  if (watching === current) throw Error("추적을 중지한 뒤 저장하세요.");
+  let d = current,
+    name = d.name;
+  const bytes = encode(doc().toString(), d.enc, d.eol);
+  if (native) {
+    if (bytes.length > 33554432) throw Error("32 MiB 한도를 초과합니다.");
+    const id = ++taskSerial;
+    saves.set(id, { d, bytes, rev: d.rev });
+    native.postMessage({
+      op: "save",
+      id,
+      name,
+      data: b64(bytes),
+      token: as || d.changedDuringTail ? null : d.token || null,
+    });
+    return;
+  }
+  if (as || /^제목 없음/.test(name)) {
+    name = prompt(
+      "다운로드할 파일 이름",
+      name.replace(/^제목 없음 (\d+)$/, "메모-$1") +
+        (name.includes(".") ? "" : ".txt"),
+    );
+    if (!name) return;
+  }
+  const url = URL.createObjectURL(
+      new Blob([bytes], { type: "application/octet-stream" }),
+    ),
+    a = document.createElement("a");
+  a.href = url;
+  a.download = name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 30000);
+  d.name = name;
+  d.bytes = bytes;
+  d.dirty = false;
+  remember(d);
+  refreshFloat(d);
+  tabs();
+  toast("다운로드 요청됨 · 원본은 그대로 유지됩니다.");
+}
+const waiting = [];
+window.quireReceive = (p) => {
+  if (!sessionReady) {
+    waiting.push(p);
+    return;
+  }
+  if (p.op === "range") {
+    ranges.get(p.id)?.(p);
+    return;
+  }
+  if (p.op === "large") {
+    largeOpen({ token: p.token, size: p.size, name: p.name })
+      .then((d) => switchTo(d))
+      .catch(error);
+    return;
+  }
+  if (p.op === "append") {
+    if (watching && watching.token === p.token)
+      try {
+        appendTail(watching, un64(p.data), p.offset);
+      } catch (e) {
+        stopTail();
+        error(e);
+      }
+    return;
+  }
+  try {
+    if (p.op === "tail" && p.token !== watching?.token) return;
+    if (p.error) {
+      const failed = saves.get(p.id);
+      saves.delete(p.id);
+      if (failed) {
+        switchTo(failed.d);
+        show(
+          "conflict",
+          "저장하지 못했습니다",
+          note(esc(p.error)) +
+            btn("saveas", "다른 이름으로 저장", "save", "primary") +
+            btn("open", "디스크 파일 따로 열기", "open"),
+          "파일과 검색",
+        );
+        return;
+      }
+      throw Error(p.error);
+    }
+    if (p.op === "open") {
+      const bytes = un64(p.data);
+      switchTo(
+        addFile({ name: p.name, bytes, token: p.token, ...decode(bytes) }),
+      );
+    }
+    if (p.op === "saved") {
+      const a = saves.get(p.id);
+      if (a) {
+        a.d.name = p.name;
+        a.d.token = p.token;
+        a.d.changedDuringTail = false;
+        a.d.bytes = a.bytes;
+        if (a.rev === a.d.rev) a.d.dirty = false;
+        saves.delete(p.id);
+        remember(a.d);
+        refreshFloat(a.d);
+        tabs();
+        toast("저장했습니다.");
+      }
+    }
+    if (p.op === "cancel") saves.delete(p.id);
+    if (p.op === "action" && !$("modal").open) go(p.action);
+    if (p.op === "tail" && watching?.token === p.token)
+      updateTail(watching, un64(p.data));
+  } catch (e) {
+    if (p.op === "tail") stopTail();
+    error(e);
+  }
+};
+window.hasEdits = () => docs.some((d) => d.dirty);
+window.addEventListener("beforeunload", (e) => {
+  if (!native && window.hasEdits()) {
+    e.preventDefault();
+    e.returnValue = "";
+  }
+});
+function folder() {
+  if (!searchOpen) findBar(true);
+  show(
+    "folder",
+    "여러 파일 검색",
+    field(
+      "검색 범위",
+      select(
+        "scope",
+        ["열린 문서", "선택한 폴더"],
+        folderFiles.length ? "선택한 폴더" : "열린 문서",
+      ),
+    ) +
+      btn("pick", "폴더 선택", "open") +
+      field(
+        "파일명 필터",
+        '<input id="glob" placeholder="*.log;*.txt" value="*">',
+      ) +
+      note(
+        "현재 찾기 창의 식을 사용합니다. 선택 파일은 탭에서만 변경되며 원본에는 자동 저장되지 않습니다.",
+      ) +
+      '<div class="row">' +
+      action("review", "변경 미리보기") +
+      btn("cancel", "중지") +
+      '</div><div id="plans"></div>' +
+      (batchUndo.length
+        ? btn("rollback", "직전 일괄 변경 되돌리기", "undo")
+        : ""),
+    "파일과 검색",
+  );
+}
+function signature() {
+  return JSON.stringify([query, $("scope")?.value, $("glob")?.value]);
+}
+let batchToken = 0,
+  planSign = "";
+async function review() {
+  if (!query.find) throw Error("찾을 내용을 입력하세요.");
+  const sig = signature(),
+    id = ++batchToken;
+  const pane = $("plans"),
+    list = $("scope").selectedIndex ? folderFiles : docs.slice();
+  if (!list.length) throw Error("먼저 폴더를 선택하세요.");
+  const pats = ($("glob").value || "*").split(";").map(
+    (s) =>
+      new RegExp(
+        "^" +
+          s
+            .trim()
+            .split("*")
+            .map((x) => x.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
+            .join(".*") +
+          "$",
+        "i",
+      ),
+  );
+  const found = [];
+  let size = 0,
+    failed = 0,
+    total = 0;
+  for (const item of list) {
+    if (id !== batchToken || $("plans") !== pane || sig !== signature()) return;
+    if (!pats.some((p) => p.test(item.name))) continue;
+    if (item.page) {
+      failed++;
+      continue;
+    }
+    const external = item instanceof File;
+    size += external ? item.size : item.state.doc.length * 2;
+    if (size > 67108864 || found.length >= 100)
+      throw Error(
+        "한 번에 64 MiB 또는 일치 파일 100개까지 검색합니다. 필터를 좁히세요.",
+      );
+    pane.textContent = "검사 중 · " + item.name;
+    let f;
+    if (external) {
+      try {
+        f = await readFile(item);
+      } catch {
+        failed++;
+        continue;
+      }
+    }
+    const text = external ? f.text : item.state.doc.toString(),
+      rev = item.rev;
+    const { result } = await run({ text, ...query });
+    if (!result.length) continue;
+    total += result.length;
+    if (total > 50000)
+      throw Error("총 5만 건을 초과했습니다. 범위를 좁히세요.");
+    found.push({
+      text,
+      changes: result,
+      rev,
+      d: external ? null : item,
+      f,
+      name: external ? item.webkitRelativePath : item.name,
+    });
+  }
+  if (id !== batchToken || pane !== $("plans") || sig !== signature()) return;
+  plans = found;
+  planSign = sig;
+  pane.innerHTML =
+    "<hr><small>" +
+    found.length +
+    "개 파일 · " +
+    total +
+    "건 · 읽기 실패 " +
+    failed +
+    "</small>" +
+    found
+      .map(
+        (p, i) =>
+          check(
+            "file" + i,
+            esc(p.name) + " (" + p.changes.length + ")",
+            p.d !== watching || !watching,
+          ) + btn("diff:" + i, "변경 보기", "find"),
+      )
+      .join("") +
+    (total ? '<hr><div id="batchlabel"></div>' : "");
+  pane.onchange = countPlans;
+  countPlans();
+}
+function picked() {
+  return plans.filter((p, i) => $("file" + i)?.checked);
+}
+function countPlans() {
+  if (!$("batchlabel")) return;
+  const a = picked();
+  $("batchlabel").innerHTML = action(
+    "batch",
+    a.length +
+      "개 파일에서 " +
+      a.reduce((s, p) => s + p.changes.length, 0) +
+      "건 변경",
+  );
+}
+function applyBatch() {
+  if (signature() !== planSign)
+    throw Error("조건이 달라졌습니다. 다시 검색하세요.");
+  const a = picked();
+  if (!a.length) return;
+  if (
+    a.some(
+      (p) =>
+        p.d && (!docs.includes(p.d) || p.d.rev !== p.rev || p.d === watching),
+    )
+  )
+    throw Error("변경됐거나 잠긴 문서가 있습니다. 다시 검색하세요.");
+  if (
+    !confirm(
+      "선택한 " +
+        a.length +
+        "개 문서의 모든 일치 항목을 변경할까요? 저장은 따로 해야 합니다.",
+    )
+  )
+    return;
+  batchUndo = [];
+  for (const p of a) {
+    const d = p.d || addFile(p.f),
+      view = views.find((o) => o.d === d)?.view;
+    if (view) view.dispatch({ changes: p.changes, selection: { anchor: 0 } });
+    else {
+      d.state = d.state.update({
+        changes: p.changes,
+        selection: { anchor: 0 },
+      }).state;
+      d.dirty = true;
+      d.rev++;
+    }
+    batchUndo.push({ d, rev: d.rev, before: p.text });
+  }
+  switchTo(batchUndo[0].d);
+  toast("완료 · 파일 검색에서 일괄 변경을 되돌릴 수 있습니다.");
+}
+function rollback() {
+  if (
+    batchUndo.some(
+      ({ d, rev }) => !docs.includes(d) || rev !== d.rev || d === watching,
+    )
+  )
+    throw Error("이후 편집된 문서가 있어 일괄 취소할 수 없습니다.");
+  for (let { d, before } of batchUndo) {
+    let changes = { from: 0, to: d.state.doc.length, insert: before },
+      view = views.find((o) => o.d === d)?.view;
+    if (view) view.dispatch({ changes, selection: { anchor: 0 } });
+    else {
+      d.state = d.state.update({ changes, selection: { anchor: 0 } }).state;
+      d.dirty = true;
+      d.rev++;
+    }
+  }
+  batchUndo = [];
+  closeDrawer();
+  mount();
+  toast("탭 내용을 복원했습니다. 이미 저장한 파일은 다시 저장하세요.");
+}
+function tailPane() {
+  show(
+    "tail",
+    "로그 모니터링",
+    note("2초마다 추가된 바이트만 확인합니다. 추적 중에는 읽기 전용입니다.") +
+      (!native && window.showOpenFilePicker && !watching
+        ? btn("liveopen", "실시간 파일 선택", "open")
+        : "") +
+      (watching
+        ? btn("stoptail", "추적 중지", "stop") +
+          btn("follow", "최신 행 따라가기", "down")
+        : action("starttail", "현재 파일 추적")) +
+      btn("errors", "ERROR 행에 북마크", "marks") +
+      btn("copymarks", "북마크 행 복사", "copy") +
+      note(
+        "웹에서는 열린 파일을 다시 읽지 못할 수 있습니다. 변경이 감지되지 않으면 파일을 다시 여세요.",
+      ),
+    "반복 작업",
+  );
+}
+function stopTail() {
+  clearInterval(tailTimer);
+  watching = null;
+  pending = 0;
+  mount();
+}
+function updateTail(d, bytes) {
+  if (!d || watching !== d) return;
+  if (
+    bytes.length === d.bytes.length &&
+    bytes.every((b, i) => d.bytes[i] === b)
+  )
+    return;
+  const { text, eol } = decode(bytes, d.enc),
+    old = d.state.doc.toString(),
+    append = text.startsWith(old);
+  if (!append) {
+    stopTail();
+    toast("파일이 교체되거나 잘렸습니다. 다시 열어 주세요.");
+    return;
+  }
+  const o = views.find((o) => o.d === d);
+  if (!o) {
+    stopTail();
+    return;
+  }
+  const diff = text.slice(old.length);
+  o.view.dispatch({
+    changes: { from: old.length, insert: diff },
+    annotations: Transaction.addToHistory.of(false),
+  });
+  d.bytes = bytes;
+  d.eol = eol;
+  d.dirty = false;
+  d.changedDuringTail = true;
+  tabs();
+  if (stick)
+    o.view.dispatch({
+      effects: EditorView.scrollIntoView(text.length, { y: "end" }),
+    });
+  else pending += diff.split("\n").length - 1;
+  status();
+}
+async function startTail() {
+  const d = current;
+  if (floating?.d === d) closeFloat();
+  if (d.dirty || !d.bytes || (!d.file && !d.token))
+    throw Error("수정되지 않은 파일을 먼저 열어 주세요.");
+  d.tailEnd = d.bytes.slice(-256);
+  d.tailOffset = d.bytes.length;
+  d.trailingCR = d.bytes.at(-1) === 13;
+  d.decoder = new TextDecoder(
+    d.enc === "CP949" ? "euc-kr" : d.enc.split(" ")[0],
+    { fatal: true, ignoreBOM: true },
+  );
+  watching = d;
+  if (native && d.token)
+    native.postMessage({ op: "resetTail", token: d.token });
+  stick = true;
+  pending = 0;
+  mount();
+  gotoLine(doc().lines);
+  tailPane();
+  tailTimer = setInterval(() => pollTail(d), 2000);
+}
+function choosePair(compare) {
+  if (docs.length < 2) {
+    if (compare) throw Error("두 문서를 먼저 열어 주세요.");
+    switchTo(make("제목 없음 " + (seq + 1)), true);
+    return;
+  }
+  modal(
+    compare ? "비교할 문서 선택" : "오른쪽에서 열기",
+    '<div class="inside choices">' +
+      docs
+        .filter((x) => x !== current)
+        .map((d) =>
+          btn((compare ? "pair:" : "pairSplit:") + d.id, esc(d.name), "file"),
+        )
+        .join("") +
+      "</div>",
+  );
+}
+function compareWith(d) {
+  const a = current;
+  if (a.state.doc.length + d.state.doc.length > 2000000)
+    throw Error("비교는 두 문서 합계 200만 문자까지 지원합니다.");
+  modal(
+    "나란히 비교 · 읽기 전용",
+    '<div class="compareHead"><b>' +
+      esc(a.name) +
+      "</b><b>" +
+      esc(d.name) +
+      '</b></div><div id="diff"></div><div class="row inside">' +
+      btn("diffprev", "이전 차이", "up") +
+      btn("diffnext", "다음 차이", "down") +
+      '<small id="num"></small></div>',
+    true,
+  );
+  const opts = (x) => ({
+    doc: x.state.doc,
+    extensions: [
+      EditorView.editable.of(false),
+      EditorState.readOnly.of(true),
+      lineNumbers(),
+      langs[x.lang](),
+      syntaxHighlighting(style),
+    ],
+  });
+  merger = new MergeView({
+    parent: $("diff"),
+    a: opts(a),
+    b: opts(d),
+    highlightChanges: true,
+  });
+  merger.idx = -1;
+  $("num").textContent = merger.chunks.length + "곳 차이";
+}
+function prettyXML(text) {
+  if (/<!DOCTYPE/i.test(text))
+    throw Error("DTD가 있는 문서는 정렬하지 않습니다.");
+  const tree = new DOMParser().parseFromString(text, "application/xml");
+  if (tree.querySelector("parsererror"))
+    throw Error("XML 구문이나 공백 보존 속성을 확인하세요.");
+  for (const el of tree.querySelectorAll("*"))
+    if (
+      el.children.length &&
+      Array.from(el.childNodes).some(
+        (n) => n.nodeType === 4 || (n.nodeType === 3 && n.textContent.trim()),
+      )
+    )
+      throw Error("혼합 콘텐츠가 있는 문서는 자동 정렬하지 않습니다.");
+  if (/<!\[CDATA|<!--|xml:space/.test(text))
+    throw Error("주석, 공백 보존, CDATA가 있는 XML은 지원하지 않습니다.");
+  let depth = 0;
+  if (text.trim().includes("\n") || text.includes("> <"))
+    throw Error("공백 보존을 위해 단일 행으로 압축된 XML만 정렬합니다.");
+  return text
+    .trim()
+    .replace(/>\s*</g, ">\n<")
+    .split("\n")
+    .map((l) => {
+      if (l.startsWith("</")) depth--;
+      const s = "  ".repeat(Math.min(80, Math.max(0, depth))) + l;
+      if (/^<[^!?\/]/.test(l) && !l.endsWith("/>") && !l.includes("</"))
+        depth++;
+      return s;
+    })
+    .join("\n");
+}
+function settingsMenu() {
+  const list = [
+    ["new", "새 문서", "⌘N"],
+    ["open", "파일 열기", "⌘O"],
+    ["save", "저장", "⌘S"],
+    ["saveas", "다른 이름으로 저장", "⇧⌘S"],
+    ["undo", "실행 취소", "⌘Z"],
+    ["redo", "다시 실행", "⇧⌘Z"],
+    ["col", "열 편집"],
+    ["find", "찾기", "⌘F"],
+    ["replace", "바꾸기", "⌥⌘F"],
+    ["folder", "여러 파일 검색", "⇧⌘F"],
+    ["format", "인코딩 · 개행"],
+    ["marks", "북마크", "F2"],
+    ["macro", "매크로"],
+    ["tailmenu", "로그 모니터링"],
+    ["map", "문서 맵"],
+    ["tabOptions", "탭 관리"],
+    ["popout", "별도 창에서 편집"],
+    ["paneMenu", "분할 · 복제 · 동기화"],
+    ["tree", "폴더 열기"],
+    ["recovery", "세션과 복구"],
+    ["compare", "파일 비교"],
+    ["extras", "편집 도구"],
+    ["settings", "설정", "⌘,"],
+    ["help", "가이드 · FAQ"],
+    ["demo", "연습용 파일 열기"],
+  ];
+  modal(
+    "모든 명령",
+    '<div class="inside choices"><input id="filter" placeholder="명령 검색" aria-label="명령 검색">' +
+      list
+        .map(([id, n, h]) =>
+          btn(
+            "menu:" + id,
+            n + '<small class="end">' + (h || "") + "</small>",
+            icons[id] ? id : "right",
+            "",
+            n,
+          ),
+        )
+        .join("") +
+      "</div>",
+  );
+  $("filter").oninput = (e) =>
+    $("modal")
+      .querySelectorAll(".choices button")
+      .forEach((b) => (b.hidden = !b.textContent.includes(e.target.value)));
+  $("filter").onkeydown = (e) => {
+    if (e.key === "Enter" && !e.isComposing)
+      $("modal").querySelector(".choices button:not([hidden])")?.click();
+  };
+  $("filter").focus();
+}
+
+async function go(cmd) {
+  try {
+    let [k, arg] = cmd.split(":"),
+      d = docs.find((d) => d.id === +arg);
+    if (
+      current.page &&
+      [
+        "format",
+        "setformat",
+        "col",
+        "macro",
+        "pretty",
+        "xml",
+        "compact",
+        "all",
+        "one",
+        "tailmenu",
+        "undo",
+        "redo",
+        "delmarks",
+      ].includes(k)
+    )
+      throw Error("대용량 문서는 읽기 전용입니다.");
+    switch (k) {
+      case "tabOptions":
+        tabOptions();
+        break;
+      case "pin":
+        current.pin = !current.pin;
+        hide();
+        tabs();
+        break;
+      case "jump":
+        hide();
+        switchTo(d);
+        break;
+      case "popout":
+        if ($("modal").open) hide();
+        detach();
+        break;
+      case "closeClean":
+        hide();
+        for (const x of [...docs])
+          if (!x.pin && !x.dirty && x !== current && x !== watching)
+            closeDoc(x, true);
+        break;
+      case "paneMenu":
+        paneMenu();
+        break;
+      case "addRight":
+      case "addBelow":
+      case "clone":
+      case "cloneDown": {
+        hide();
+        const target = k.startsWith("add")
+          ? make("제목 없음 " + (seq + 1))
+          : current;
+        splitAt(
+          target,
+          activeLeaf(),
+          k === "addBelow" || k === "cloneDown" ? "bottom" : "right",
+          true,
+        );
+        break;
+      }
+      case "zoom":
+        if ($("modal").open) hide();
+        setZoom(zoomed ? null : activeLeaf());
+        break;
+      case "linkScroll":
+        linked = !linked;
+        hide();
+        schedule();
+        toast(linked ? "스크롤 동기화 켬" : "스크롤 동기화 끔");
+        break;
+      case "merge":
+        if ($("modal").open) hide();
+        mergePane(activeLeaf());
+        break;
+      case "tree":
+        folderMode = "tree";
+        $("pickFolder").click();
+        break;
+      case "treefile": {
+        const f = folderFiles[+arg],
+          prev = docs.find((x) => x.file === f || x.page?.file === f);
+        if (prev) switchTo(prev);
+        else await opened([f]);
+        break;
+      }
+      case "recovery":
+        recovery();
+        break;
+      case "recent":
+        reopen(recent[+arg]);
+        break;
+      case "checkpoint":
+        if (!auto) throw Error("자동 복구를 먼저 켜세요.");
+        await checkpoint();
+        recovery();
+        break;
+      case "auto":
+        if (
+          auto &&
+          !confirm(
+            "이 기기에 저장한 세션 및 최근 문서 사본을 삭제할까요? 현재 열린 문서는 유지됩니다.",
+          )
+        )
+          break;
+        auto = !auto;
+        set("auto04", auto);
+        if (!auto) {
+          recent = [];
+          storedAt = 0;
+          storeError = "";
+          previous = null;
+          await persistChain;
+          await writeStore(null);
+          localStorage.removeItem(storeKey + "emergency");
+        } else await checkpoint();
+        recovery();
+        status();
+        break;
+      case "prevSnapshot": {
+        previous = (await readStore("before")) || previous;
+        if (!previous?.docs?.length) throw Error("이전 보관본이 없습니다.");
+        modal(
+          "이전 보관본 · " +
+            new Date(previous.time).toLocaleTimeString("ko-KR"),
+          '<div class="inside choices">' +
+            previous.docs
+              .map((r, i) => btn("old:" + i, esc(r.name), "file"))
+              .join("") +
+            "</div>",
+        );
+        break;
+      }
+      case "old":
+        hide();
+        reopen(previous.docs[+arg]);
+        break;
+      case "showBackups":
+        native.postMessage({ op: "showBackups" });
+        break;
+      case "exportSession":
+        exportSession();
+        break;
+      case "importSession":
+        $("sessionFile").click();
+        break;
+      case "prevPage":
+      case "nextPage":
+      case "lastPage":
+        await loadPage(
+          current,
+          k === "lastPage"
+            ? current.page.count - 1
+            : current.page.n + (k === "nextPage" ? 1 : -1),
+        );
+        break;
+      case "whole":
+        streamPane();
+        break;
+      case "streamStart":
+        await streamSearch();
+        break;
+      case "streamCancel":
+        stopStream();
+        $("progress").textContent = "중지됨";
+        resultPage(0);
+        break;
+      case "resultNext":
+        resultPage(streamed.offset + 100);
+        break;
+      case "resultPrev":
+        resultPage(streamed.offset - 100);
+        break;
+      case "matchPage":
+        await goResult(+arg);
+        break;
+      case "liveopen": {
+        const [h] = await window.showOpenFilePicker();
+        const file = await h.getFile();
+        if (file.size > MAX_EDIT)
+          throw Error("추적은 32 MiB 이하 파일에서 시작하세요.");
+        switchTo(addFile({ ...(await readFile(file)), handle: h }));
+        await startTail();
+        break;
+      }
+
+      case "menu":
+        hide();
+        return go(arg);
+      case "hide":
+        hide();
+        break;
+      case "dismiss":
+        closeDrawer();
+        v().focus();
+        break;
+      case "more":
+        settingsMenu();
+        break;
+      case "help":
+        help(arg);
+        break;
+      case "practice":
+        help("연습장", !!query.find);
+        break;
+      case "lessonReset":
+        lesson();
+        break;
+      case "use":
+        query = demoQuery();
+        hide();
+        resetSearch();
+        findBar(true);
+        await nextHit(1);
+        break;
+      case "side":
+      case "map":
+      case "wrap":
+        pref[k] = !pref[k];
+        look();
+        break;
+      case "settings":
+        settings();
+        break;
+      case "theme":
+      case "reset":
+        pref = {
+          ...defaults(k === "reset" ? pref.theme : +arg),
+          mode: pref.mode,
+        };
+        look();
+        settings();
+        break;
+      case "new":
+        newDoc();
+        break;
+      case "open":
+        if (native) native.postMessage({ op: "open" });
+        else $("openFile").click();
+        break;
+      case "save":
+      case "saveas":
+        save(k === "saveas");
+        break;
+      case "tab":
+        switchTo(d);
+        break;
+      case "close":
+        closeDoc(d || current);
+        break;
+      case "demo": {
+        const log = make("events.log", sample);
+        make(
+          "orders.sql",
+          "SELECT order_id, amount\\nFROM orders\\nWHERE order_id IN (\\n    'A-2048',\\n    'A-2051',\\n    'A-2056'\\n)\\nAND status = 'PAID';".replaceAll(
+            "\\n",
+            "\n",
+          ),
+        );
+        make(
+          "response.json",
+          '{\n  "order_id": "A-2048",\n  "amount": 32000,\n  "status": "PAID"\n}',
+        );
+        switchTo(log);
+        break;
+      }
+      case "undo":
+        undo(v());
+        break;
+      case "redo":
+        redo(v());
+        break;
+      case "find":
+      case "replace":
+        findBar(k === "replace");
+        break;
+      case "reveal":
+        $("replacebar").hidden = !$("replacebar").hidden;
+        break;
+      case "endfind":
+        endfind();
+        break;
+      case "case":
+      case "regex": {
+        const key = k === "case" ? "exact" : "rx";
+        query[key] = !query[key];
+        resetSearch();
+        $("findbar")
+          .querySelector('[data-op="' + k + '"]')
+          .classList.toggle("chosen", query[key]);
+        break;
+      }
+      case "next":
+      case "prev":
+        await nextHit(k === "next" ? 1 : -1);
+        break;
+      case "one":
+        if (
+          hit < 0 ||
+          !hits[hit] ||
+          current.state.selection.main.from !== hits[hit].from ||
+          current.state.selection.main.to !== hits[hit].to
+        )
+          await nextHit(1);
+        else {
+          const h = hits[hit];
+          change(h);
+          v().dispatch({ selection: { anchor: h.from + h.insert.length } });
+        }
+        break;
+      case "all":
+        if (await search()) {
+          const count = hits.length;
+          if (confirm(count + "건을 바꿀까요?")) {
+            change(hits);
+            recordOp({ kind: "rx", ...query });
+            toast(count + "건 변경 · ⌘Z로 취소");
+          }
+        }
+        break;
+      case "folder":
+        folder();
+        break;
+      case "pick":
+        folderMode = "search";
+        $("pickFolder").click();
+        break;
+      case "cancel":
+        batchToken++;
+        workers.forEach((c) => c());
+        if ($("plans")) $("plans").textContent = "중지됨";
+        break;
+      case "review":
+        await review();
+        break;
+      case "diff": {
+        const p = plans[arg];
+        modal(
+          "변경 미리보기",
+          '<div class="inside choices">' +
+            esc(p.name) +
+            " · " +
+            p.changes.length +
+            "건" +
+            p.changes
+              .slice(0, 200)
+              .map(
+                (c) =>
+                  '<pre class="minus">− ' +
+                  esc(p.text.slice(c.from, c.to).slice(0, 200)) +
+                  '</pre><pre class="plus">+ ' +
+                  esc(c.insert.slice(0, 200)) +
+                  "</pre>",
+              )
+              .join("") +
+            note(
+              "최대 200건, 각 200자까지 표시합니다. 적용 범위는 체크한 파일의 모든 일치 항목입니다.",
+            ) +
+            "</div>",
+        );
+        break;
+      }
+      case "batch":
+        applyBatch();
+        break;
+      case "rollback":
+        rollback();
+        break;
+      case "col":
+        col();
+        break;
+      case "macro":
+        macroPane();
+        break;
+      case "record":
+        if (!record) {
+          if (ops.length && !confirm("이전 기록 대신 새 매크로를 기록할까요?"))
+            break;
+          ops = [];
+        }
+        record = !record;
+        macroPane();
+        status();
+        break;
+      case "macroSave": {
+        let name = prompt("매크로 이름 · 검색어와 입력값도 저장됩니다.");
+        if (name) {
+          record = false;
+          macros.push({ name, ops: [...ops] });
+          set("macros", macros);
+          macroPane();
+          status();
+        }
+        break;
+      }
+      case "load":
+        ops = [...macros[arg].ops];
+        record = false;
+        status();
+        macroPane();
+        break;
+      case "remove":
+        macros.splice(+arg, 1);
+        set("macros", macros);
+        macroPane();
+        break;
+      case "macroPlay":
+        await play(ops);
+        break;
+      case "trim":
+      case "sort":
+      case "unique":
+        await play([{ kind: k }]);
+        recordOp({ kind: k });
+        macroPane();
+        break;
+      case "marks":
+        markPane();
+        break;
+      case "toggle":
+        toggleMark(v(), doc().lineAt(current.state.selection.main.head).from);
+        break;
+      case "markall":
+      case "errors": {
+        const target = doc(),
+          { result } = await run({
+            text: target.toString(),
+            ...(k === "errors" ? { find: "ERROR" } : query),
+          });
+        if (target !== doc()) break;
+        if (k === "markall" && !query.find)
+          throw Error("찾기 창에서 먼저 검색어를 입력하세요.");
+        v().dispatch({
+          effects: markChange.of([
+            ...new Set(result.map((x) => doc().lineAt(x.from).from)),
+          ]),
+        });
+        markPane();
+        break;
+      }
+      case "nextmark": {
+        const arr = current.state.field(marks),
+          n = arr.find((x) => x > current.state.selection.main.head) ?? arr[0];
+        if (n != null) gotoLine(doc().lineAt(n).number);
+        break;
+      }
+      case "clear":
+        v().dispatch({ effects: markChange.of([]) });
+        markPane();
+        break;
+      case "copymarks":
+      case "delmarks": {
+        const a = current.state.field(marks).map((n) => doc().lineAt(n));
+        if (!a.length) throw Error("북마크한 행이 없습니다.");
+        if (k === "copymarks") {
+          const text = a.map((l) => l.text).join("\n");
+          try {
+            await navigator.clipboard.writeText(text);
+            toast("복사 완료");
+          } catch {
+            modal(
+              "행 복사",
+              '<textarea id="manual">' + esc(text) + "</textarea>",
+            );
+            $("manual").select();
+          }
+        } else if (confirm(a.length + "개 행을 지울까요?")) {
+          const nums = new Set(a.map((l) => l.number));
+          change({
+            from: 0,
+            to: doc().length,
+            insert: doc()
+              .toString()
+              .split("\n")
+              .filter((l, i) => !nums.has(i + 1))
+              .join("\n"),
+          });
+          go("clear");
+        }
+        break;
+      }
+      case "line":
+        gotoLine(+arg);
+        break;
+      case "goto":
+        gotoLine(+prompt("이동할 행 번호"));
+        break;
+      case "language":
+        show(
+          "language",
+          "언어",
+          Object.keys(langs)
+            .map((n) =>
+              btn("lang:" + n, n, n === current.lang ? "check" : "code"),
+            )
+            .join(""),
+          "도구와 FAQ",
+        );
+        break;
+      case "lang":
+        current.lang = arg;
+        mount();
+        closeDrawer();
+        break;
+      case "format":
+        formatPane();
+        break;
+      case "setformat":
+      case "reread": {
+        try {
+          if (watching === current) throw Error("먼저 추적을 중지하세요.");
+          const enc = $("enc").value,
+            eol = $("eol").value;
+          if (k === "setformat") {
+            encode(doc().toString(), enc, eol);
+            current.enc = enc;
+            current.eol = eol;
+            current.dirty = true;
+          } else {
+            const { text, ...fmt } = decode(current.bytes, enc);
+            if (
+              current.dirty &&
+              !confirm("저장하지 않은 변경을 버리고 다시 읽을까요?")
+            )
+              break;
+            Object.assign(current, fmt);
+            current.dirty = false;
+            init(current, text);
+            mount();
+          }
+          current.rev++;
+          tabs();
+          status();
+          closeDrawer();
+        } catch (e) {
+          $("formaterr").textContent = e.message;
+        }
+        break;
+      }
+      case "tailmenu":
+        tailPane();
+        break;
+      case "starttail":
+        await startTail();
+        break;
+      case "stoptail":
+        stopTail();
+        closeDrawer();
+        break;
+      case "follow":
+        if (watching) {
+          switchTo(watching);
+          stick = true;
+          pending = 0;
+          gotoLine(doc().lines);
+          status();
+        }
+        break;
+      case "split":
+        paneMenu();
+        break;
+      case "pairSplit":
+        hide();
+        splitAt(d, activeLeaf(), "right", false);
+        break;
+      case "compare":
+        choosePair(true);
+        break;
+      case "pair":
+        compareWith(d);
+        break;
+      case "diffprev":
+      case "diffnext": {
+        let len = merger.chunks.length;
+        if (!len) break;
+        merger.idx = (merger.idx + (k === "diffprev" ? -1 : 1) + len) % len;
+        const ch = merger.chunks[merger.idx];
+        $("num").textContent = merger.idx + 1 + " / " + len;
+        merger.a.dispatch({
+          effects: EditorView.scrollIntoView(
+            Math.min(ch.fromA, merger.a.state.doc.length),
+            { y: "center" },
+          ),
+        });
+        break;
+      }
+      case "extras":
+        show(
+          "extras",
+          "내장 편집 도구",
+          btn("compare", "두 문서 비교", "compare") +
+            btn("pretty", "JSON 정렬", "json") +
+            btn("compact", "JSON 압축", "json") +
+            btn("xml", "XML 들여쓰기", "code") +
+            note(
+              "선택 영역이 없으면 전체 문서에 적용합니다. 외부 명령은 실행하지 않습니다.",
+            ),
+          "도구와 FAQ",
+        );
+        break;
+      case "pretty":
+      case "compact":
+      case "xml": {
+        let { from, to, empty } = current.state.selection.main;
+        if (empty) {
+          from = 0;
+          to = doc().length;
+        }
+        if (to - from > 2000000)
+          throw Error("정렬은 200만 문자까지 지원합니다.");
+        let s = current.state.sliceDoc(from, to);
+        change({
+          from,
+          to,
+          insert: k === "xml" ? prettyXML(s) : formatJSON(s, k === "compact"),
+        });
+        break;
+      }
+    }
+  } catch (e) {
+    error(e);
+  }
+}
+document.addEventListener("click", (e) => {
+  const b = e.target.closest("button[data-op]");
+  if (b) {
+    const pane = b.closest(".pane");
+    if (pane) activate(+pane.dataset.pane);
+    go(b.dataset.op);
+  }
+});
+document.addEventListener(
+  "keydown",
+  (e) => {
+    if (e.isComposing) return;
+    const key = e.key.toLowerCase(),
+      mod = e.metaKey || e.ctrlKey;
+    if ($("modal").open) {
+      if (key === "escape") {
+        e.preventDefault();
+        hide();
+      }
+      return;
+    }
+    let op;
+    if (mod) {
+      op = {
+        s: e.shiftKey ? "saveas" : "save",
+        o: "open",
+        n: "new",
+        f: e.altKey ? "replace" : e.shiftKey ? "folder" : "find",
+        ",": "settings",
+        p: e.shiftKey ? "more" : null,
+        w: "close",
+        g: searchOpen ? "next" : "goto",
+      }[key];
+      if (e.code === "KeyF" && e.altKey) op = "replace";
+      if (e.code === "KeyC" && e.altKey) op = "col";
+    }
+    if (key === "f2") op = e.shiftKey ? "toggle" : "nextmark";
+    if (mod && key === "enter" && e.shiftKey) op = "zoom";
+    if (key === "f6" && views.length > 1) {
+      e.preventDefault();
+      activate((focus + 1) % views.length);
+      v().focus();
+    }
+    if (key === "f1") op = "help";
+    if (key === "escape")
+      op = drawer ? "dismiss" : searchOpen ? "endfind" : null;
+    if (op) {
+      e.preventDefault();
+      go(op);
+    }
+  },
+  true,
+);
+$("openFile").onchange = (e) => {
+  opened([...e.target.files]);
+  e.target.value = "";
+};
+$("pickFolder").onchange = (e) => {
+  folderFiles = [...e.target.files];
+  e.target.value = "";
+  openedBranches.clear();
+  if (folderMode === "tree") {
+    pref.side = true;
+    look();
+  } else folder();
+  toast(folderFiles.length + "개 파일 선택됨");
+};
+document.addEventListener("dragstart", (e) => {
+  let el = e.target.closest("[data-doc]");
+  if (el) e.dataTransfer.setData("text/quire", el.dataset.doc);
+});
+function unshade() {
+  $("edit")
+    .querySelectorAll("[data-edge]")
+    .forEach((x) => x.removeAttribute("data-edge"));
+}
+function dropZone(e) {
+  const pane = e.target.closest(".pane");
+  if (!pane) return null;
+  const r = pane.getBoundingClientRect(),
+    x = (e.clientX - r.left) / r.width,
+    y = (e.clientY - r.top) / r.height;
+  const dist = [x, 1 - x, y, 1 - y],
+    min = Math.min(...dist);
+  const edge =
+    min < 0.28
+      ? ["left", "right", "top", "bottom"][dist.indexOf(min)]
+      : "center";
+  return { pane, edge, node: leaves()[Number(pane.dataset.pane)] };
+}
+document.addEventListener("dragover", (e) => {
+  if (e.dataTransfer.types.includes("Files")) e.preventDefault();
+  if (!e.dataTransfer.types.includes("text/quire")) return;
+  e.preventDefault();
+  unshade();
+  const z = dropZone(e);
+  if (z) z.pane.dataset.edge = z.edge;
+});
+document.addEventListener("dragend", unshade);
+document.addEventListener("drop", (e) => {
+  unshade();
+  if (e.dataTransfer.files.length) {
+    e.preventDefault();
+    opened([...e.dataTransfer.files]);
+    return;
+  }
+  const d = byID(+e.dataTransfer.getData("text/quire")),
+    z = dropZone(e);
+  if (d && z) {
+    e.preventDefault();
+    try {
+      splitAt(d, z.node, z.edge);
+    } catch (err) {
+      error(err);
+    }
+  }
+});
+function welcome() {
+  if (!get("seen", false)) {
+    $("hint").innerHTML =
+      icon("book") +
+      " 처음 쓰시나요? " +
+      btn("demo", "연습용 파일 열기") +
+      btn("help", "정규식 3분 연습", "right") +
+      btn("dismissHint", "", "x", "end", "안내 닫기");
+    $("hint").hidden = false;
+    $("hint").onclick = () => {
+      $("hint").hidden = true;
+      set("seen", true);
+    };
+  }
+}
+const storeKey = "quire04:" + location.pathname;
+let auto = get("auto04", true),
+  sessionReady = false,
+  delay,
+  deadline,
+  previous = null,
+  recent = [],
+  storedAt = 0,
+  db = null,
+  storeError = "",
+  persistChain = Promise.resolve(),
+  emergencyPending = false;
+function connect() {
+  return new Promise((resolve, reject) => {
+    const req = indexedDB.open(storeKey, 1);
+    req.onupgradeneeded = () => req.result.createObjectStore("sessions");
+    req.onerror = () => reject(req.error);
+    req.onsuccess = () => resolve(req.result);
+  });
+}
+function readStore(k) {
+  if (!db)
+    return Promise.resolve(
+      JSON.parse(localStorage.getItem(storeKey + k) || "null"),
+    );
+  return new Promise((resolve, reject) => {
+    const req = db.transaction("sessions").objectStore("sessions").get(k);
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+}
+function writeStore(value) {
+  if (!db) {
+    if (value) {
+      const old = localStorage.getItem(storeKey + "now");
+      localStorage.setItem(storeKey + "now", JSON.stringify(value));
+      if (old)
+        try {
+          localStorage.setItem(storeKey + "before", old);
+        } catch {}
+    } else
+      for (const k of ["now", "before"]) localStorage.removeItem(storeKey + k);
+    return Promise.resolve();
+  }
+  return new Promise((resolve, reject) => {
+    const tr = db.transaction("sessions", "readwrite"),
+      s = tr.objectStore("sessions");
+    tr.oncomplete = resolve;
+    tr.onabort = () => reject(tr.error);
+    if (!value) {
+      s.clear();
+      return;
+    }
+    const req = s.get("now");
+    req.onsuccess = () => {
+      if (req.result) s.put(req.result, "before");
+      s.put(value, "now");
+    };
+  });
+}
+function recordDoc(d) {
+  return {
+    id: d.id,
+    name: d.name,
+    pin: !!d.pin,
+    text: d.state.doc.toString(),
+    enc: d.enc,
+    eol: d.eol,
+    lang: d.lang,
+    dirty: d.dirty,
+    marks: d.state.field(marks),
+    cursor: d.state.selection.main.head,
+    scroll: d.scroll,
+  };
+}
+function remember(d) {
+  if (
+    !auto ||
+    d.page ||
+    d.state.doc.length > 2000000 ||
+    (!d.state.doc.length && /^제목 없음/.test(d.name))
+  )
+    return;
+  const item = recordDoc(d);
+  recent = [item, ...recent.filter((x) => x.name !== d.name)].slice(0, 8);
+}
+function capture() {
+  if (!root) return null;
+  for (const { node, view, d } of views)
+    if (node.id === d.id && view.state.doc === d.state.doc) {
+      node.top = view.scrollDOM.scrollTop;
+      node.left = view.scrollDOM.scrollLeft;
+      node.cursor = view.state.selection.main.head;
+    }
+  const snap = {
+    version: 4,
+    time: Date.now(),
+    focus,
+    tree: JSON.parse(JSON.stringify(root)),
+    linked,
+    docs: docs
+      .filter(
+        (d) => !d.page && d !== watching && (!d.changedDuringTail || d.dirty),
+      )
+      .map(recordDoc),
+    recent,
+  };
+  return snap;
+}
+function schedule() {
+  if (!auto || !sessionReady) return;
+  emergencyPending = true;
+  clearTimeout(delay);
+  delay = setTimeout(() => checkpoint(), 700);
+  if (!deadline) deadline = setTimeout(() => checkpoint(), 4500);
+}
+function checkpoint() {
+  clearTimeout(delay);
+  clearTimeout(deadline);
+  deadline = null;
+  if (!sessionReady || !auto) return Promise.resolve(false);
+  let snap;
+  try {
+    snap = capture();
+  } catch (e) {
+    storeError = e.message;
+    status();
+    return Promise.resolve(false);
+  }
+  emergencyPending = false;
+  persistChain = persistChain.then(async () => {
+    if (!auto) return false;
+    try {
+      await writeStore(snap);
+      storedAt = snap.time;
+      storeError = "";
+      const rescue = localStorage.getItem(storeKey + "emergency");
+      if (rescue && JSON.parse(rescue).time <= snap.time)
+        localStorage.removeItem(storeKey + "emergency");
+      status();
+      return true;
+    } catch (e) {
+      storeError = "복구 공간 부족 또는 접근 제한";
+      status();
+      return false;
+    }
+  });
+  return persistChain;
+}
+window.quireFlush = async () =>
+  auto ? await checkpoint() : !window.hasEdits();
+function rescue() {
+  if (!auto || !sessionReady || !emergencyPending) return;
+  try {
+    if (docs.reduce((n, d) => n + d.state.doc.length, 0) < 1500000)
+      localStorage.setItem(storeKey + "emergency", JSON.stringify(capture()));
+  } catch {}
+}
+window.addEventListener("pagehide", rescue);
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden && emergencyPending) checkpoint();
+});
+function restore(snap) {
+  if (!snap || snap.version !== 4 || !Array.isArray(snap.docs)) return false;
+  recent = snap.recent || [];
+  storedAt = snap.time;
+  if (!snap.docs.length) return false;
+  const saved = docs,
+    oldTree = root;
+  try {
+    docs = [];
+    for (const r of snap.docs) {
+      if (
+        !Number.isSafeInteger(r.id) ||
+        typeof r.text !== "string" ||
+        !Object.hasOwn(langs, r.lang)
+      )
+        throw Error();
+      const d = make(r.name, r.text, {
+        id: r.id,
+        pin: !!r.pin,
+        enc: r.enc,
+        eol: r.eol,
+        lang: r.lang,
+        dirty: r.dirty,
+        scroll: r.scroll,
+        restored: true,
+      });
+      seq = Math.max(seq, d.id);
+      d.state = d.state.update({
+        selection: { anchor: r.cursor },
+        effects: markChange.of(r.marks || []),
+      }).state;
+    }
+    root = prune(snap.tree);
+    if (!root) throw Error();
+    current = byID(leaves()[Math.min(snap.focus, leaves().length - 1)].id);
+    focus = Math.min(snap.focus, leaves().length - 1);
+    linked = snap.linked;
+    return true;
+  } catch {
+    docs = saved;
+    root = oldTree;
+    return false;
+  }
+}
+async function start() {
+  try {
+    db = await connect();
+  } catch {}
+  let restored = false;
+  if (auto)
+    try {
+      const last = await readStore("now"),
+        backup = await readStore("before"),
+        emergency = JSON.parse(
+          localStorage.getItem(storeKey + "emergency") || "null",
+        );
+      const list = [last, emergency, backup]
+        .filter(Boolean)
+        .sort((a, b) => b.time - a.time);
+      previous = list[1] || null;
+      if (list[0]?.docs?.length)
+        restored = restore(list[0]) || restore(previous);
+    } catch {
+      storeError = "자동 복구를 사용할 수 없습니다";
+    }
+  if (!restored) {
+    current = make("제목 없음 1");
+    root = leaf(current);
+  }
+  look();
+  v().focus();
+  sessionReady = true;
+  if (restored)
+    toast("문서 " + docs.length + "개 복원 · 원본과 분리된 복구 사본입니다.");
+  if (!restored && !get("seen", false)) welcome();
+  for (const msg of waiting) window.quireReceive(msg);
+}
+function recovery() {
+  const caption =
+    storeError ||
+    (!auto
+      ? "자동 복구 꺼짐"
+      : storedAt
+        ? "최근 보관 " + new Date(storedAt).toLocaleTimeString("ko-KR")
+        : "첫 보관 대기 중");
+  show(
+    "recovery",
+    "세션과 복구",
+    note(caption) +
+      btn("checkpoint", "지금 복구본 보관", "save", "primary") +
+      btn(
+        "auto",
+        auto ? "자동 복구 끄기 및 기록 삭제" : "자동 복구 켜기",
+        "settings",
+      ) +
+      note(
+        "이 기기에 본문과 파일 이름을 평문으로 보관합니다. 추적 중이거나 대용량으로 연 문서는 제외됩니다. 복원한 탭은 사본으로 저장합니다.",
+      ) +
+      "<hr><h4>최근 문서 사본</h4>" +
+      recent.map((r, i) => btn("recent:" + i, esc(r.name), "file")).join("") +
+      btn("prevSnapshot", "직전 복구본 보기", "undo") +
+      btn("exportSession", "세션 파일 내보내기", "save") +
+      btn("importSession", "세션 파일 열기", "open") +
+      (native ? btn("showBackups", "Mac 저장 전 백업 열기", "open") : "") +
+      note(
+        "세션 파일에도 본문이 들어갑니다. 다른 사람에게 공유하기 전에 내용을 확인하세요.",
+      ),
+    "세션과 분할",
+  );
+}
+function reopen(r) {
+  if (!r) return;
+  switchTo(
+    make(r.name, r.text, {
+      enc: r.enc,
+      eol: r.eol,
+      lang: r.lang,
+      dirty: true,
+      restored: true,
+    }),
+  );
+}
+function exportSession() {
+  const str = JSON.stringify(capture());
+  if (native) {
+    native.postMessage({ op: "export", data: str });
+    return;
+  }
+  const url = URL.createObjectURL(
+    new Blob([str], { type: "application/json" }),
+  );
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = "Quire-session.json";
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 30000);
+}
+function validateSession(s) {
+  if (
+    s?.version !== 4 ||
+    !Array.isArray(s.docs) ||
+    !s.docs.length ||
+    s.docs.length > 512
+  )
+    throw Error("올바른 세션 파일이 아닙니다.");
+  const ids = new Set();
+  for (const d of s.docs) {
+    if (
+      typeof d.text !== "string" ||
+      typeof d.name !== "string" ||
+      !Number.isSafeInteger(d.id) ||
+      d.id < 1 ||
+      d.id > 10000000 ||
+      ids.has(d.id) ||
+      !encodings.includes(d.enc) ||
+      ![...Object.keys(ends), "혼합"].includes(d.eol) ||
+      !Object.hasOwn(langs, d.lang)
+    )
+      throw Error("문서 정보 오류");
+    ids.add(d.id);
+    d.cursor = Math.min(d.text.length, Math.max(0, +d.cursor || 0));
+    d.marks = (d.marks || []).filter(
+      (n) => Number.isInteger(n) && n >= 0 && n <= d.text.length,
+    );
+  }
+  let count = 0;
+  function clean(n) {
+    if (++count > 127) throw Error("분할 수 초과");
+    if (n.dir)
+      return {
+        dir: n.dir === "vertical" ? "vertical" : "horizontal",
+        r: Math.min(88, Math.max(12, Number(n.r) || 50)),
+        a: clean(n.a),
+        b: clean(n.b),
+      };
+    return {
+      tabs: n.tabs.filter((x) => ids.has(x)),
+      id: n.id,
+      top: Number(n.top) || 0,
+      left: Number(n.left) || 0,
+      cursor: Math.max(0, Number(n.cursor) || 0),
+    };
+  }
+  s.tree = clean(s.tree);
+  s.focus = Math.max(0, Math.floor(+s.focus || 0));
+  s.recent = recent;
+  return s;
+}
+$("sessionFile").onchange = async (e) => {
+  const file = e.target.files[0];
+  e.target.value = "";
+  if (!file) return;
+  try {
+    const s = validateSession(JSON.parse(await file.text()));
+    if (
+      !confirm(
+        "현재 창을 불러온 세션으로 교체할까요? 미저장 문서는 먼저 별도로 저장하세요.",
+      )
+    )
+      return;
+    if (watching) stopTail();
+    closeFloat();
+    if (!restore(s)) throw Error("세션을 불러오지 못했습니다.");
+    zoomed = null;
+    closeDrawer();
+    resetSearch();
+    mount();
+  } catch (err) {
+    error(err);
+  }
+};
+let folderMode = "search",
+  bucket = [],
+  openedBranches = new Set();
+function explorer() {
+  if (!folderFiles.length) return "";
+  const tree = new Map();
+  for (const [i, f] of folderFiles.entries()) {
+    const path = (f.webkitRelativePath || f.name).split("/");
+    let level = tree;
+    path.forEach((part, j) => {
+      if (j === path.length - 1) level.set(part, i);
+      else {
+        if (!level.has(part)) level.set(part, new Map());
+        level = level.get(part);
+      }
+    });
+  }
+  let n = 0;
+  bucket = [];
+  const draw = (level, base) =>
+    Array.from(level)
+      .sort(
+        (a, b) =>
+          Number(typeof a[1] === "number") - Number(typeof b[1] === "number") ||
+          a[0].localeCompare(b[0]),
+      )
+      .map(([part, entry]) => {
+        if (++n > 600) return "";
+        if (typeof entry === "number")
+          return btn("treefile:" + entry, esc(part), "file", "treefile", part);
+        const path = base + "/" + part,
+          id = bucket.push(path) - 1;
+        return (
+          '<details data-path="' +
+          id +
+          '" ' +
+          (openedBranches.has(path) || !base ? "open" : "") +
+          "><summary>" +
+          icon("open") +
+          " " +
+          esc(part) +
+          "</summary><div>" +
+          draw(entry, path) +
+          "</div></details>"
+        );
+      })
+      .join("");
+  return (
+    '<div class="explorer">' +
+    draw(tree, "") +
+    (n > 600 ? note("앞 600개 항목을 표시합니다.") : "") +
+    "</div>"
+  );
+}
+$("files").addEventListener(
+  "toggle",
+  (e) => {
+    if (e.target.tagName === "DETAILS") {
+      const path = bucket[e.target.dataset.path];
+      if (e.target.open) openedBranches.add(path);
+      else openedBranches.delete(path);
+    }
+  },
+  true,
+);
+
+const PAGE = 256 * 1024,
+  MAX_EDIT = 32 * 1024 * 1024,
+  ranges = new Map();
+let streamJob = 0;
+function readPart(source, offset, length) {
+  if (source.file)
+    return source.file
+      .slice(offset, offset + length)
+      .arrayBuffer()
+      .then((x) => new Uint8Array(x));
+  const id = ++taskSerial;
+  return new Promise((resolve, reject) => {
+    const clock = setTimeout(() => {
+      ranges.delete(id);
+      reject(Error("파일 읽기 시간 초과"));
+    }, 15000);
+    ranges.set(id, (p) => {
+      clearTimeout(clock);
+      ranges.delete(id);
+      if (p.error) reject(Error(p.error));
+      else resolve(un64(p.data));
+    });
+    native.postMessage({
+      op: "range",
+      token: source.token,
+      offset,
+      length,
+      id,
+    });
+  });
+}
+async function chunk(source, n) {
+  const at = n * PAGE,
+    length = Math.min(PAGE, source.size - at);
+  const all = await readPart(source, at, length + 4);
+  let from = 0,
+    to = length;
+  while (from < 4 && (all[from] & 192) === 128) from++;
+  while (to < all.length && (all[to] & 192) === 128) to++;
+  const s = new TextDecoder("utf-8", {
+    fatal: true,
+    ignoreBOM: at !== 0,
+  }).decode(all.subarray(from, to));
+  if (s.includes("\0")) throw Error("대용량 모드는 UTF-8 텍스트만 지원합니다.");
+  return s.replace(/\r\n?/g, "\n");
+}
+async function largeOpen(source) {
+  const text = await chunk(source, 0);
+  return make(source.name, text, {
+    page: { ...source, n: 0, count: Math.ceil(source.size / PAGE) },
+    lang: "일반 텍스트",
+  });
+}
+function paging(d) {
+  const p = d.page;
+  return `<div class="paging">${btn("prevPage", "", "up", "", "앞 페이지")}<input aria-label="페이지" type="number" min="1" max="${p.count}" value="${p.n + 1}"> / ${p.count}${btn("nextPage", "", "down", "", "뒷 페이지")}${btn("lastPage", "끝")}<span>${(p.size / 1048576).toFixed(1)} MiB · 읽기 전용</span>${btn("whole", "전체 검색", "find", "end")}</div>`;
+}
+async function loadPage(d, n, highlight) {
+  if (!d.page || !Number.isInteger(n) || n < 0 || n >= d.page.count) return;
+  let req = (d.request = (d.request || 0) + 1);
+  let text = await chunk(d.page, n);
+  if (req !== d.request || !docs.includes(d)) return;
+  if (highlight && highlight.end > (n + 1) * PAGE && n + 1 < d.page.count)
+    text += await chunk(d.page, n + 1);
+  if (req !== d.request) return;
+  if (current !== d) switchTo(d);
+  resetSearch();
+  d.page.n = n;
+  d.scroll = 0;
+  init(d, text);
+  const node = activeLeaf();
+  node.top = 0;
+  node.cursor = 0;
+  node.left = 0;
+  for (const o of views)
+    if (o.d === d) {
+      o.view.scrollDOM.scrollTop = 0;
+      o.view.scrollDOM.scrollLeft = 0;
+    }
+  mount();
+  node.top = 0;
+  node.cursor = 0;
+  const pos = Math.min(text.length, highlight?.pos || 0);
+  v().dispatch({
+    selection: {
+      anchor: pos,
+      head: Math.min(text.length, pos + (highlight?.length || 0)),
+    },
+    effects: EditorView.scrollIntoView(pos, { y: "center" }),
+  });
+}
+function streamPane() {
+  show(
+    "stream",
+    "파일 전체 검색",
+    field(
+      "UTF-8 · 대소문자 구분",
+      '<input id="streamText" placeholder="문자열 입력">',
+    ) +
+      check("streamRx", "행 단위 정규식", false) +
+      '<div class="row">' +
+      action("streamStart", "검색") +
+      btn("streamCancel", "중지") +
+      '</div><p id="progress"></p><div id="resultnav"></div><div id="matches"></div>' +
+      note(
+        "전체를 검색하고 앞 100만 건의 위치를 보관합니다. 정규식은 한 줄 안에서만 적용됩니다. 상단 찾기는 현재 페이지 대상입니다.",
+      ),
+    "대용량과 로그",
+  );
+  $("streamText").onkeydown = (e) => {
+    if (e.key === "Enter" && !e.isComposing) go("streamStart");
+  };
+  $("streamText").focus();
+}
+let streamed = null,
+  stopWorker = null;
+function resultPage(offset) {
+  const s = streamed;
+  if (!s || !s.count) return;
+  s.offset = Math.min(
+    Math.floor((s.count - 1) / 100) * 100,
+    Math.max(0, offset),
+  );
+  $("resultnav").innerHTML =
+    '<div class="row">' +
+    btn("resultPrev", "", "up", "", "이전 100건") +
+    '<input aria-label="결과 페이지" type="number" min="1" max="' +
+    Math.ceil(s.count / 100) +
+    '" value="' +
+    (1 + s.offset / 100) +
+    '"> / ' +
+    Math.ceil(s.count / 100) +
+    btn("resultNext", "", "down", "", "다음 100건") +
+    "</div>";
+  $("resultnav").querySelector("input").onchange = (e) =>
+    resultPage((Math.floor(+e.target.value || 1) - 1) * 100);
+  $("matches").innerHTML = Array.from(
+    { length: Math.min(s.count - s.offset, 100) },
+    (_, j) => {
+      const i = s.offset + j;
+      return btn(
+        "matchPage:" + i,
+        "<small>" +
+          s.positions[i].toLocaleString() +
+          " B</small> " +
+          esc(s.snips[i] || "결과 " + (i + 1)),
+      );
+    },
+  ).join("");
+}
+function stopStream() {
+  streamJob++;
+  if (stopWorker) stopWorker();
+  stopWorker = null;
+}
+async function streamSearch() {
+  const term = $("streamText").value,
+    d = current,
+    source = d.page,
+    regex = $("streamRx").checked;
+  if (!term.length || new TextEncoder().encode(term).length > 4096)
+    throw Error("검색어를 1~4096바이트로 입력하세요.");
+  stopStream();
+  const id = streamJob,
+    p = $("progress"),
+    block = 1048576;
+  const url = URL.createObjectURL(
+      new Blob([STREAM_SOURCE], { type: "text/javascript" }),
+    ),
+    w = new Worker(url);
+  URL.revokeObjectURL(url);
+  const s = (streamed = {
+    offset: 0,
+    count: 0,
+    positions: new Float64Array(1000000),
+    lengths: new Uint32Array(1000000),
+    snips: [],
+  });
+  $("matches").innerHTML = $("resultnav").innerHTML = "";
+  let total = 0;
+  try {
+    for (let off = 0; off < source.size; off += block) {
+      if (id !== streamJob || !p.isConnected || d !== current) return;
+      const buffer = await readPart(source, off, block);
+      if (id !== streamJob || !p.isConnected || current !== d) return;
+      if (!buffer.length) throw Error("파일 크기가 변경되었습니다.");
+      const r = await new Promise((resolve, reject) => {
+        const timeout = setTimeout(
+          () =>
+            reject(
+              Error(
+                "한 구간 검색이 10초를 초과했습니다. 식을 단순하게 바꿔 주세요.",
+              ),
+            ),
+          10000,
+        );
+        stopWorker = () => {
+          clearTimeout(timeout);
+          resolve(null);
+        };
+        w.onmessage = (e) => {
+          clearTimeout(timeout);
+          resolve(e.data);
+        };
+        w.onerror = () => {
+          clearTimeout(timeout);
+          reject(Error("검색 작업 실패"));
+        };
+        w.postMessage(
+          { term, regex, buffer, final: off + block >= source.size },
+          [buffer.buffer],
+        );
+      });
+      if (!r || id !== streamJob || !p.isConnected) return;
+      if (r.error) throw Error(r.error);
+      s.positions.set(r.positions, s.count);
+      s.lengths.set(r.lengths, s.count);
+      s.count += r.positions.length;
+      s.snips.push(...r.snips);
+      total = r.total;
+      p.textContent =
+        Math.min(100, Math.floor(((off + block) * 100) / source.size)) +
+        "% · " +
+        total.toLocaleString() +
+        "건";
+    }
+    p.textContent =
+      "완료 · " +
+      total.toLocaleString() +
+      "건" +
+      (total > s.count ? " · 첫 100만 건" : "");
+    resultPage(0);
+  } catch (e) {
+    p.textContent = "중단 · " + e.message;
+    resultPage(0);
+  } finally {
+    w.terminate();
+    if (streamJob === id) stopWorker = null;
+  }
+}
+async function goResult(i) {
+  const at = streamed.positions[i],
+    len = streamed.lengths[i],
+    p = current.page,
+    n = Math.floor(at / PAGE);
+  const start = n * PAGE,
+    raw = await readPart(p, start, at - start);
+  let first = 0;
+  while ((raw[first] & 192) === 128) first++;
+  const pos = new TextDecoder("utf-8", { ignoreBOM: n !== 0 })
+    .decode(raw.slice(first))
+    .replace(/\r\n?/g, "\n").length;
+  const matched = new TextDecoder().decode(
+    await readPart(p, at, Math.max(1, Math.min(len, PAGE))),
+  );
+  await loadPage(current, n, {
+    pos,
+    length: len ? matched.length : 0,
+    end: at + len,
+  });
+}
+
+let tailBusy = false;
+async function pollTail(d) {
+  if (tailBusy || watching !== d) return;
+  if (native && d.token) {
+    native.postMessage({ op: "tail", token: d.token, offset: d.tailOffset });
+    return;
+  }
+  tailBusy = true;
+  try {
+    const file = d.handle ? await d.handle.getFile() : d.file;
+    if (
+      file.size < d.tailOffset ||
+      (file.size === d.tailOffset && file.lastModified !== d.file.lastModified)
+    )
+      throw Error("원본이 교체되었습니다.");
+    if (file.size === d.tailOffset) return;
+    const checkpoint = Math.max(0, d.tailOffset - 256);
+    let bytes = new Uint8Array(
+      await file.slice(checkpoint, d.tailOffset + 1048576).arrayBuffer(),
+    );
+    if (watching !== d) return;
+    if (
+      !bytes
+        .subarray(0, d.tailOffset - checkpoint)
+        .every((x, i) => x === d.tailEnd[i])
+    )
+      throw Error("로그 경계가 변경되었습니다.");
+    d.file = file;
+    appendTail(d, bytes.subarray(d.tailOffset - checkpoint), d.tailOffset);
+  } catch (e) {
+    if (d === watching) {
+      stopTail();
+      toast("추적 중지 · " + e.message);
+    }
+  } finally {
+    tailBusy = false;
+  }
+}
+function appendTail(d, bytes, offset) {
+  if (!d || d !== watching || offset !== d.tailOffset || !bytes.length) return;
+  const o = views.find((x) => x.d === d);
+  if (!o) {
+    stopTail();
+    return;
+  }
+  let part = new Uint8Array(d.tailEnd.length + bytes.length);
+  part.set(d.tailEnd);
+  part.set(bytes, d.tailEnd.length);
+  d.tailEnd = part.slice(-256);
+  d.tailOffset += bytes.length;
+  let diff = d.decoder.decode(bytes, { stream: true });
+  if (d.trailingCR && diff.startsWith("\n")) diff = diff.slice(1);
+  if (diff.length) d.trailingCR = diff.endsWith("\r");
+  diff = diff.replace(/\r\n?/g, "\n");
+  if (!diff) return;
+  const old = d.state.doc,
+    cut = Math.max(0, old.length + diff.length - 33554432);
+  const changes = [{ from: old.length, insert: diff }];
+  if (cut > 0)
+    changes.unshift({
+      from: 0,
+      to: Math.min(old.length, old.lineAt(cut).to + 1),
+      insert: "",
+    });
+  const follow = stick;
+  o.view.dispatch({ changes, annotations: Transaction.addToHistory.of(false) });
+  d.changedDuringTail = true;
+  d.bytes = null;
+  d.dirty = false;
+  tabs();
+  if (follow)
+    o.view.dispatch({
+      effects: EditorView.scrollIntoView(o.view.state.doc.length, { y: "end" }),
+    });
+  else pending += diff.split("\n").length - 1;
+  status();
+}
+
+start().catch(error);
