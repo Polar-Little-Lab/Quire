@@ -1,3 +1,4 @@
+import {transforms} from "./transforms.js";
 import { pattern, expand } from "./regex.js";
 export function extended(value){
  return value.replace(/\\(?:[nrt0\\]|x[\da-fA-F]{2}|u[\da-fA-F]{4}|d\d{3}|o[0-7]{3}|b[01]{8})/g,t=>{
@@ -65,6 +66,11 @@ export function macro(text, ops) {
   let out = text;
   for (const o of ops) {
     if (o.kind === "rx") out = apply(out, scan({ ...o, text: out }));
+    else if(o.kind==="transform"){
+      const command=transforms.find(x=>x[0]===o.id)
+      if(!command)throw Error("매크로 변환 명령이 없습니다.")
+      out=command[2](out)
+    }
     else if (o.kind === "trim") out = out.replace(/[ \t]+$/gm, "");
     else if (o.kind === "sort") out = out.split("\n").sort().join("\n");
     else if (o.kind === "unique")

@@ -122,7 +122,7 @@ export function foldLevel(view, level, open) {
     const range = foldable(s, l.from, l.to);
     if (!range || range.to <= l.to) continue;
     ends.push(range.to);
-    if (ends.length === level)
+    if (!level || ends.length === level)
       effects.push((open ? unfoldEffect : foldEffect).of(range));
   }
   if (!effects.length) throw Error("해당 단계에 접을 블록이 없습니다.");
@@ -134,9 +134,10 @@ export function hideLines(view) {
     doc,
     selection: { main: m },
   } = view.state;
-  const a = doc.lineAt(m.from),
-    b = doc.lineAt(Math.max(m.to - 1, m.from));
-  if (a.from === b.to) return;
+  if(doc.lines<3)return
+  const first=Math.max(2,doc.lineAt(m.from).number),last=Math.min(doc.lines-1,doc.lineAt(m.to).number)
+  if(first>last)return
+  const a=doc.line(first),b=doc.line(last)
   view.dispatch({
     selection: { anchor: a.from },
     effects: foldEffect.of({ from: a.from, to: b.to }),

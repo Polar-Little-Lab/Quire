@@ -17,7 +17,7 @@ ref=json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
 rows={}
 for k,v in results.items():
  expected=ref.get(k)
- if k.startswith('VIEW_') and isinstance(expected,list) and isinstance(expected[0],list):expected=[a[0] for a in expected]
+ if k.startswith('VIEW_') and isinstance(expected,list) and expected and isinstance(expected[0],list):expected=[a[0] for a in expected]
  rows[k]=dict(npp=expected,quire=v,match=expected==v)
  if not rows[k]['match']:print("DIFF",k,repr(expected),repr(v))
 Path("dist/extended-comparison.json").write_text(json.dumps(rows,indent=2))

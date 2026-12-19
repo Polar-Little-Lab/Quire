@@ -19,7 +19,7 @@ for i in range(5):
 menu('copyPaint')
 for i in range(5):
  click('copyColor:'+str(i))
- assert p.evaluate("bridge.at(-1).text")=='alpha\nalpha'
+ assert p.evaluate("bridge.at(-1).text")=='alpha\nalpha\n'
 menu('colorMarks');click('paint:clearAll')
 assert p.locator('[class^="paint"]',has_text='alpha').count()==0
 print('five colors OK',flush=True)

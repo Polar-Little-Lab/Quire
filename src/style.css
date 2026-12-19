@@ -1177,3 +1177,4 @@ button:disabled {
   outline: 1px solid var(--blue);
   border-radius: 2px;
 }
+.bottomTabs .pane .tabs {order:3;border-top:1px solid var(--line);border-bottom:none} #folderStatus{overflow-wrap:anywhere}

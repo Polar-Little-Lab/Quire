@@ -254,7 +254,7 @@ let docs = [],
   stick = true,
   activeLesson = 0,
   taskSerial = 0;
-let workers = new Set();
+let workers = new Set(),macroAbort=null;
 function run(p) {
   return new Promise((resolve, reject) => {
     const url = URL.createObjectURL(
@@ -264,7 +264,7 @@ function run(p) {
     URL.revokeObjectURL(url);
     const done = (e, v) => {
       clearTimeout(clock);
-      workers.delete(cancel);
+      workers.delete(cancel);if(macroAbort===cancel)macroAbort=null;
       worker.terminate();
       e ? reject(Error(e)) : resolve(v);
     };
@@ -273,7 +273,7 @@ function run(p) {
       () => done("검색 시간이 3초를 넘었습니다. 패턴을 단순하게 바꿔 보세요."),
       3000,
     );
-    workers.add(cancel);
+    workers.add(cancel);if(p.ops)macroAbort=cancel;
     worker.onmessage = (e) => done(e.data.error, e.data);
     worker.onerror = () =>
       done("검색 엔진을 열 수 없습니다. 최신 브라우저를 사용하세요.");
@@ -422,6 +422,7 @@ const highlights = StateField.define({
 });
 function config(d) {
   return [
+    pref.wordChars?EditorState.languageData.of(()=>[{wordChars:pref.wordChars}]):[],
     pref.nums ? lineNumbers() : [],
     bookmarks,
     visualMarks(pref, d),
@@ -510,7 +511,7 @@ function config(d) {
 }
 function init(d, text) {
   d.comp = new Compartment();
-  d.large = text.length > 4000000;
+  d.large = text.length > (pref.analysisLimit||4)*1000000;
   d.state = EditorState.create({
     doc: text,
     extensions: [
@@ -1235,7 +1236,7 @@ function look() {
     pref.mode === "다크" || (pref.mode === "시스템" && system.matches);
   document.body.className =
     "t" +
-    pref.theme +
+    pref.theme +(pref.tabBelow?" bottomTabs":"")+
     (dark ? " dark" : "") +
     (pref.side ? " side" : "") +
     (pref.tools ? " full" : "");
@@ -1512,6 +1513,10 @@ function findBar(repl = false, incremental=false) {
 
   el.insertAdjacentHTML("beforeend",'<div class="row search-options">'+check("inSelection","선택 영역만",previousScope)+check("findWhole","단어 단위",!!query.whole)+check("findExtended","확장",!!query.ext)+check("findWrap","순환",query.wrap!==false)+check("incremental","즉시 찾기",incremental)+'</div>')
   $("substitute").value = query.replace;
+  if(pref.historyCap){
+   $("needle").setAttribute("list","queryLog")
+   el.insertAdjacentHTML("beforeend",'<datalist id="queryLog">'+queryLog().map(q=>'<option value="'+esc(q)+'"></option>').join("")+'</datalist>')
+  }
   const refreshRange=()=>{
     const m=current.state.selection.main
     if(!m.empty)searchRange={from:m.from,to:m.to,d:current,rev:current.rev}
@@ -1574,7 +1579,7 @@ async function search() {
     let { result } = await run({ ...query, text: scope?doc().sliceString(scope.from,scope.to):doc().toString() });
     if(scope)result=result.map(x=>({...x,from:x.from+scope.from,to:x.to+scope.from}))
     if (id !== searchVersion) return false;
-    hits = result;
+    if(!$("incremental")?.checked)logSearch();hits = result;
     hit = -1;
     v().dispatch({ effects: hitChange.of(result) });
     $("count").textContent = hits.length + "건";
@@ -1747,7 +1752,7 @@ function macroPane() {
             "반복 횟수",
             '<input id="times" type="number" min="1" max="10000" value="1">',
           ) +
-          btn("macroPlay", "재생", "play", "primary") +
+          btn("macroPlay", "재생", "play", "primary") +btn("macroEnd","문서 끝까지")+btn("macroCancel","재생 중지")+
           btn("macroSave", "이름으로 저장", "save")
         : "") +
       "<h4>저장한 매크로</h4>" +
@@ -1756,7 +1761,7 @@ function macroPane() {
           (m, i) =>
             '<div class="row">' +
             btn("load:" + i, esc(m.name), "macro") +
-            btn("remove:" + i, "", "del", "end", "삭제") +
+            btn("renameMacro:"+i,"이름 변경")+btn("bindMacro:"+i,"단축키")+btn("remove:" + i, "", "del", "end", "삭제") +
             "</div>",
         )
         .join("") +
@@ -1765,7 +1770,7 @@ function macroPane() {
   );
 }
 const opName = (o) =>
-  o.kind === "input"
+  o.kind==="transform"?transforms.find(x=>x[0]===o.id)?.[1]||o.id:o.kind === "input"
     ? "입력 " + o.text.length + "자 · 삭제 " + o.remove + "자"
     : o.kind === "motion"
       ? "커서 이동 " + o.lines + "행 · " + o.delta + "열"
@@ -1777,6 +1782,17 @@ const opName = (o) =>
               o.kind
             ];
 async function play(list, times = 1) {
+  if(current.lock||current.page||current===watching)throw Error("일반 편집 문서에서만 재생할 수 있습니다.")
+  if(times==="end"){
+    if(!list.some(x=>x.kind==="motion"||x.kind==="input"))return play(list,1)
+    const d=current,base=d.state
+    const {result:r}=await run({text:base.doc.toString(),ops:list,cursor:base.selection.main.head,repeat:times})
+    if(d!==current||doc()!==base.doc)throw Error("문서가 바뀌었습니다.")
+    if(r.text!==doc().toString())change({from:0,to:doc().length,insert:r.text})
+    v().dispatch({selection:{anchor:r.pos},scrollIntoView:true})
+    toast(r.completed+"회 완료 · 문서 끝, 진행 없음 또는 반복 상한에서 중단")
+    return
+  }
   if (
     !Number.isInteger(times) ||
     times < 1 ||
@@ -2111,7 +2127,7 @@ window.quireReceive = (p) => {
       if (!d || d.rev !== p.rev || p.previous !== d.token)
         throw Error("편집 중인 문서를 유지합니다.");
       const bytes = un64(p.data);
-      replaceDisk(d, { bytes, token: p.token, ...decode(bytes) });
+      replaceDisk(d, { bytes, modified:p.modified,token: p.token, ...decode(bytes) });
       return;
     }
     if (p.op === "open") {
@@ -2614,19 +2630,24 @@ function chord(e) {
     .filter(Boolean)
     .join("+");
 }
+function bindable(){
+ const all={...keyCommands,...actions,...moreOps,...Object.fromEntries(Object.entries(cmds).map(([k,v])=>[k,v[0]]))}
+ for(const m of macros)if(m.uid)all["saved_"+m.uid]="매크로 · "+m.name
+ return all
+}
 function keysPanel() {
   if ($("modal").open) hide();
-  show(
+  filteredTools(
     "keys",
     "단축키",
     note(
       "명령을 누른 뒤 Ctrl, ⌘ 또는 Alt와 함께 새 키를 누르세요. 운영체제가 가로채는 조합은 피하세요. 삭제 키로 해제합니다.",
     ) +
-      Object.entries(keyCommands)
+      Object.entries(bindable())
         .map(([id, label]) =>
           btn(
             "bind:" + id,
-            label +
+            esc(label) +
               "<small class='end'>" +
               esc(shortcuts[id] || "설정") +
               "</small>",
@@ -2644,7 +2665,7 @@ function captureKey(id) {
   modal(
     "단축키 지정",
     '<div class="inside">' +
-      esc(keyCommands[id]) +
+      esc(bindable()[id]) +
       " · 키를 누르세요. Esc로 취소합니다.</div>",
   );
   const dialog = $("modal");
@@ -2660,6 +2681,7 @@ function captureKey(id) {
         return error(Error("이미 사용 중인 조합입니다."));
       if (/^(?:Ctrl|⌘)\+(?:C|X|V|A|S|Z|W|Q|N|O|F|P|R|T)$/.test(key))
         return error(Error("기본 단축키와 겹칩니다."));
+      if(e.isComposing||["Space","Lang1","Lang2","Escape","Tab"].includes(e.code))return error(Error("입력기 또는 시스템 예약 키를 사용할 수 없습니다."))
       shortcuts[id] = key;
     }
     set("keys", shortcuts);
@@ -3182,6 +3204,15 @@ function refData(ref) {
   });
 }
 function macEvent(p) {
+ if(p.op==="directoryInfo"){
+  if($("folderStatus")){$("folderStatus").innerHTML=note("기본 폴더 · "+esc(p.start))+note("백업 위치 · "+esc(p.backup));$("backupCount").value=p.count}
+  return true
+ }
+ if(p.op==="fileTimes"){
+  const changed=docs.filter(d=>d!==watching&&d.modified&&p.items.some(x=>x.token===(d.token||d.page?.token)&&x.modified!==d.modified))
+  if(changed.length)show("externalChanges","외부 파일 변경",note("수정 시각이 바뀌었거나 원본을 찾을 수 없습니다. 탭 내용은 유지합니다. 문서를 선택한 뒤 디스크에서 다시 읽기를 사용하세요.")+changed.map(d=>btn("tab:"+d.id,esc(d.name),"file")).join(""))
+  return true
+ }
   if (p.op === "workspaceReport") {
     plans = [];
     planSign = "";
@@ -3451,6 +3482,33 @@ function applyColors() {
   for (const k in palette)
     document.body.style.setProperty("--" + k, options.colors[k] || "");
 }
+
+function systemPanel(){
+ show("systemPanel","파일·검색·성능 설정",
+ check("tabBelow","편집기 아래에 탭 표시",!!pref.tabBelow)+
+ check("externalNotice","Mac 앱으로 돌아올 때 파일 변경 알림",pref.externalNotice!==false)+
+ field("언어 분석 한도 (백만 자)",select("analysisLimit",[1,2,4,8,16],pref.analysisLimit||4))+
+ field("단어에 포함할 기호",'<input maxlength="20" id="wordChars" value="'+esc(pref.wordChars||"")+'">')+
+ field("검색 기록 한도 (0은 기록 안 함)",select("historyCap",[0,5,10,20,50],pref.historyCap||0))+
+ note("검색어는 기기에 평문으로 보관됩니다. 0으로 변경하면 검색 기록을 지웁니다.")+
+ action("systemSave","적용")+
+ (native?'<h4>Mac 폴더 및 백업</h4><div id="folderStatus"></div>'+btn("chooseDirectory:start","기본 폴더 선택")+btn("resetDirectory:start","최근 사용 폴더로")+btn("chooseDirectory:backup","백업 폴더 선택")+btn("resetDirectory:backup","백업 폴더 초기화")+field("파일별 버전 백업 한도 (0은 무제한)",'<input type="number" id="backupCount" min="0" max="500">')+btn("backupLimit","보관 한도 적용"):""))
+ native?.postMessage({op:"directoryInfo"})
+}
+window.addEventListener("focus",()=>{
+ if(!native||!sessionReady||pref.externalNotice===false||saves.size)return
+ const tokens=docs.filter(d=>d!==watching&&d.modified).map(d=>d.token||d.page?.token).filter(Boolean)
+ if(tokens.length)native.postMessage({op:"fileTimes",tokens})
+})
+function queryLog(){
+ return pref.historyCap?get("queries",[]).filter(x=>typeof x==="string").slice(0,pref.historyCap):[]
+}
+function logSearch(){
+ if(!pref.historyCap||!query.find||query.find.length>4096)return
+ set("queries",[query.find,...queryLog().filter(q=>q!==query.find)].slice(0,pref.historyCap))
+}
+
+
 function advancedPanel() {
   show(
     "advanced",
@@ -3502,7 +3560,7 @@ function advancedPanel() {
         )
         .join("") +
       "</div>" +
-      btn("ctxOrder", "적용한 우클릭 메뉴 순서 변경") +
+      btn("systemPanel","파일·검색·성능 설정")+btn("ctxOrder", "적용한 우클릭 메뉴 순서 변경") +
       action("advSave", "적용") +
       btn("advReset", "초기화") +
       note(
@@ -3691,7 +3749,7 @@ function coveragePanel() {
   refresh();
 }
 
-const moreOps = {incrementalFind:"입력 즉시 찾기",
+const moreOps = {systemPanel:"파일·검색·성능 설정",incrementalFind:"입력 즉시 찾기",
   matrix: "Notepad++ 기능 대조표",
   VIEW_GOTO_START: "현재 탭 맨 앞으로",
   VIEW_GOTO_END: "현재 탭 맨 뒤로",
@@ -4323,6 +4381,19 @@ async function go(cmd) {
           };
         applyOptions({ ...options, tokens });
         break;
+      }
+      case "systemPanel":systemPanel();break
+      case "systemSave":{
+        pref.tabBelow=$("tabBelow").checked;pref.externalNotice=$("externalNotice").checked;pref.analysisLimit=+$("analysisLimit").value;pref.wordChars=$("wordChars").value;pref.historyCap=+$("historyCap").value
+        set("queries",queryLog())
+        for(const d of docs)d.large=d.state.doc.length>pref.analysisLimit*1000000
+        look();systemPanel();break
+      }
+      case "chooseDirectory":case "resetDirectory":native?.postMessage({op:k,kind:arg});break
+      case "backupLimit":{
+        const limit=$("backupCount").valueAsNumber
+        if(!Number.isInteger(limit)||limit<0||limit>500)throw Error("0~500 사이의 정수를 입력하세요.")
+        native?.postMessage({op:"backupsLimit",limit});break
       }
       case "advanced":
         hide();
@@ -5204,7 +5275,9 @@ async function go(cmd) {
         let name = prompt("매크로 이름 · 검색어와 입력값도 저장됩니다.");
         if (name) {
           record = false;
-          macros.push({ name, ops: [...ops] });
+          const old=macros.find(m=>m.name===name)
+          if(old){if(!confirm("같은 이름의 매크로를 갱신할까요?"))break;old.ops=[...ops]}
+          else macros.push({uid:crypto.randomUUID(),name,ops:[...ops]});
           set("macros", macros);
           macroPane();
           status();
@@ -5217,14 +5290,27 @@ async function go(cmd) {
         status();
         macroPane();
         break;
+      case "renameMacro":{
+        const m=macros[arg],name=prompt("매크로 이름",m.name)?.trim()
+        if(name&&!macros.some(x=>x!==m&&x.name===name)){m.name=name;set("macros",macros);macroPane()}
+        break
+      }
+      case "bindMacro":{
+       const m=macros[arg];m.uid??=crypto.randomUUID();set("macros",macros);captureKey("saved_"+m.uid);break
+      }
       case "remove":
+        delete shortcuts["saved_"+macros[arg].uid];set("keys",shortcuts)
         macros.splice(+arg, 1);
         set("macros", macros);
         macroPane();
         break;
+      case "macroCancel":if(macroAbort)macroAbort();break
+      case "macroEnd":
       case "macroPlay":
         record = false;
-        await play(ops, +$("times").value);
+        {const count=k==="macroEnd"?"end":+$("times").value
+        if(macroAbort)throw Error("이미 재생 중입니다.")
+        try{await play(ops,count);if(count!=="end")toast(count+"회 완료")}finally{macroAbort=null}}
         macroPane();
         status();
         break;
@@ -5927,7 +6013,7 @@ async function go(cmd) {
             insert: fn(current.state.sliceDoc(from, to)),
           })),
         );
-        v().focus();
+        recordOp({kind:"transform",id:arg});v().focus();
         break;
       }
       case "extras":
@@ -6018,13 +6104,16 @@ document.addEventListener(
         }
       }
     }
-    const customOp = Object.keys(keyCommands).find(
+    const customOp = Object.keys(shortcuts).find(
       (id) => shortcuts[id] === chord(e),
     );
     if (customOp && e.target.closest(".cm-content")) {
       e.preventDefault();
       e.stopPropagation();
-      go(customOp);
+      if(customOp.startsWith("saved_")){
+        const m=macros.find(x=>"saved_"+x.uid===customOp)
+        if(m&&!record)play(m.ops).catch(error)
+      }else if(Object.hasOwn(bindable(),customOp))go(customOp);
       return;
     }
     let op;
@@ -6682,7 +6771,7 @@ function recovery() {
             ["사용 안 함", "최근 1개", "버전별 보관"],
             get("backup", "버전별 보관"),
           ) +
-          btn("showBackups", "백업 폴더 열기", "open")
+          btn("systemPanel","백업 경로와 한도")+btn("showBackups", "백업 폴더 열기", "open")
         : "") +
       note(
         "세션 파일에도 본문이 들어갑니다. 다른 사람에게 공유하기 전에 내용을 확인하세요.",

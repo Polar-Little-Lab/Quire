@@ -1,7 +1,11 @@
 import { macro } from "./core.js";
 export function replay(text, ops, cursor, repeat) {
-  let pos = cursor;
+  let pos = cursor,completed=0
+  const until=repeat==="end"
+  if(until)repeat=Math.min(10000,Math.floor(100000/Math.max(1,ops.length)))
   for (let i = 0; i < repeat; i++) {
+    const remaining=text.length-pos
+    if(until&&remaining===0)break
     for (const op of ops) {
       if (op.kind === "motion") {
         const start = pos === 0 ? 0 : text.lastIndexOf("\n", pos - 1) + 1,
@@ -36,6 +40,8 @@ export function replay(text, ops, cursor, repeat) {
       }
       if (text.length > 16000000) throw Error("매크로 결과가 너무 큽니다.");
     }
+    completed++
+    if(until&&text.length-pos>=remaining)break
   }
-  return { text, pos };
+  return { text, pos,completed };
 }

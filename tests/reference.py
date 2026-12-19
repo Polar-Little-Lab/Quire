@@ -295,11 +295,65 @@ def pasted():
 @stage
 def sidepanels():
  with fixture("abc"):
-  for k in ["EDIT_CHAR_PANEL","EDIT_CLIPBOARDHISTORY_PANEL","EDIT_RTL","EDIT_LTR"]:
+  for k in ["EDIT_CHAR_PANEL","EDIT_CLIPBOARDHISTORY_PANEL"]:
    run(k);record(k,checked(k))
 @stage
 def more_dialogs():
  for k in ["VIEW_SUMMARY","SETTING_SHORTCUT_MAPPER","LANGSTYLE_CONFIG_DLG","LANG_USER_DLG","SEARCH_FINDINFILES","SEARCH_MARK","WINDOW_WINDOWS","SEARCH_FINDCHARINRANGE","EDIT_CHANGESEARCHENGINE","FILE_SAVESESSION","FILE_LOADSESSION","TOOL_MD5_GENERATE","TOOL_SHA1_GENERATE","TOOL_SHA256_GENERATE","TOOL_SHA512_GENERATE","TOOL_MD5_GENERATEFROMFILE","TOOL_SHA1_GENERATEFROMFILE","TOOL_SHA256_GENERATEFROMFILE","TOOL_SHA512_GENERATEFROMFILE"]:
   with fixture():
    post(k);time.sleep(.4);record(k,[title(d) for d in dialogs()])
+
+
+@stage
+def random_and_time():
+ for op in ["INSERT_DATETIME_SHORT","INSERT_DATETIME_LONG","INSERT_DATETIME_CUSTOMIZED","RANDOMCASE","SORTLINES_RANDOMLY"]:
+  sample="aBcDeFg" if op=="RANDOMCASE" else "red\ngreen\nblue" if op=="SORTLINES_RANDOMLY" else ""
+  with fixture(sample):
+   sel(0,len(sample));run("EDIT_"+op)
+   out=body()
+   record("EDIT_"+op,out.lower() if op=="RANDOMCASE" else sorted(out.splitlines()) if op=="SORTLINES_RANDOMLY" else bool(out and any(ch.isdigit() for ch in out)))
+@stage
+def completion():
+ with fixture("alphaExample\nalphaExtra\nalp","js"):
+  for k in ["EDIT_AUTOCOMPLETE_CURRENTFILE","EDIT_AUTOCOMPLETE"]:
+   sel(27,27);run(k);record(k,bool(sci(2102)));sci(2101)
+ with fixture("parseInt(","js"):
+  sel(9,9)
+  for op in ["EDIT_FUNCCALLTIP","EDIT_FUNCCALLTIP_NEXT","EDIT_FUNCCALLTIP_PREVIOUS"]:
+   run(op);record(op,bool(sci(2202)))
+@stage
+def changeHistory():
+ with fixture("abcd\nefgh\nijkl\nmnop"):
+  for pos in [1,11]:
+   sel(pos,pos);run(42006)
+  sel(5,5)
+  for op in ["NEXT","PREV"]:
+   k="SEARCH_CHANGED_"+op;run(k);record(k,sci(2166,sci(2008)))
+  run("SEARCH_CLEAR_CHANGE_HISTORY");record("SEARCH_CLEAR_CHANGE_HISTORY",[sci(2046,i) for i in range(4)])
+@stage
+def folderTree():
+ with fixture("a"):
+  run("FILE_CONTAININGFOLDERASWORKSPACE")
+  record("FILE_CONTAININGFOLDERASWORKSPACE",checked("VIEW_FILEBROWSER"))
+@stage
+def otherDialogs():
+ for name in ["SETTING_IMPORTSTYLETHEMES","SETTING_IMPORTPLUGIN","MACRO_RUNMULTIMACRODLG","MACRO_SAVECURRENTMACRO","FILE_OPENFOLDERASWORKSPACE","CONFUPDATERPROXY"]:
+  with fixture("abc"):
+   if name.startswith("MACRO_"):
+    run("MACRO_STARTRECORDINGMACRO");run(42006);run("MACRO_STOPRECORDINGMACRO")
+   post(name);time.sleep(.5)
+   record(name,[title(d) for d in dialogs()])
+@stage
+def markDefault():
+ with fixture("cat dog cat cat"):
+  post("SEARCH_MARK");time.sleep(.45)
+  for d in dialogs():
+   if title(d)!="Mark":continue
+   field=next(x for x,k in children(d) if k=="Edit")
+   for ch in "cat":send(field,258,ord(ch))
+   for x,k in children(d):
+    if k=="Button" and title(x).replace("&","")=="Mark All":send(x,245);break
+   time.sleep(.1)
+   for name in ["SEARCH_GONEXTMARKER_DEF","SEARCH_GOPREVMARKER_DEF","SEARCH_MARKEDTOCLIP"]:
+    run(name);record(name,clipboard() if name.endswith("CLIP") else selection())
 

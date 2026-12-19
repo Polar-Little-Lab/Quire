@@ -18,7 +18,34 @@ private func tailState(_ url: URL,_ bytes:Data) throws -> TailState {
     let attr=try FileManager.default.attributesOfItem(atPath:url.path)
     return TailState(inode:(attr[.systemFileNumber] as? NSNumber)?.uint64Value ?? 0,size:bytes.count,end:Data(bytes.suffix(256)),date:attr[.modificationDate] as? Date)
 }
+
+private func userFolder(_ key:String)->URL?{
+    guard let path=UserDefaults.standard.string(forKey:key) else{return nil}
+    return URL(fileURLWithPath:path,isDirectory:true)
+}
+private func trimVersions(_ folder:URL,_ key:String,_ latest:URL) {
+    let count=UserDefaults.standard.integer(forKey:"backupCount")
+    guard (1...500).contains(count) else{return}
+    let fm=FileManager.default
+    guard let list=try? fm.contentsOfDirectory(at:folder,includingPropertiesForKeys:[.isRegularFileKey,.isSymbolicLinkKey,.creationDateKey]) else{return}
+    let items=list.compactMap{url->(URL,Date)? in
+        let name=url.lastPathComponent
+        guard url != latest, name.hasPrefix(key+"-"),name.hasSuffix(".bak"),
+              name.count>41, UUID(uuidString:String(name.dropLast(4).suffix(36))) != nil,
+              let props=try? url.resourceValues(forKeys:[.isRegularFileKey,.isSymbolicLinkKey,.creationDateKey]),
+              props.isRegularFile==true,props.isSymbolicLink != true,let created=props.creationDate else{return nil}
+        return (url,created)
+    }.sorted{$0.1 > $1.1}
+    for (url,_) in items.dropFirst(count-1) {try? fm.trashItem(at:url,resultingItemURL:nil)}
+}
+
+
 private func backupDirectory() throws -> URL {
+    if let chosen=userFolder("backupFolder"){
+        let folder=chosen.appendingPathComponent("Quire-Backups",isDirectory:true)
+        try FileManager.default.createDirectory(at:folder,withIntermediateDirectories:true,attributes:[.posixPermissions:0o700])
+        return folder
+    }
     let dir=try FileManager.default.url(for:.applicationSupportDirectory,in:.userDomainMask,appropriateFor:nil,create:true).appendingPathComponent("Quire/Backups",isDirectory:true)
     try FileManager.default.createDirectory(at:dir,withIntermediateDirectories:true,attributes:[.posixPermissions:0o700])
     return dir
@@ -31,6 +58,7 @@ private func backup(_ bytes:Data,_ url:URL,_ mode:String?,_ directory:URL? = nil
     let path=dir.appendingPathComponent(name)
     try bytes.write(to:path,options:.atomic)
     try FileManager.default.setAttributes([.posixPermissions:0o600],ofItemAtPath:path.path)
+    if directory==nil && mode != "최근 1개" {trimVersions(dir,key,path)}
 }
 private func fingerprint(_ url: URL) throws -> String {
     let a = try FileManager.default.attributesOfItem(atPath:url.path)
@@ -79,6 +107,7 @@ private func writeLargeCopy(_ input:URL,_ output:URL,_ expected:String,_ patches
             guard try fingerprint(input)==expected else {throw FileIssue.changed}
             if fm.fileExists(atPath:bak.path) { _=try fm.replaceItemAt(bak,withItemAt:tempBackup) }
             else {try fm.moveItem(at:tempBackup,to:bak)}
+            if directory==nil && mode != "최근 1개" {trimVersions(folder,key,bak)}
         }
         guard try fingerprint(input)==expected else {throw FileIssue.changed}
         _=try fm.replaceItemAt(input,withItemAt:tmp)
@@ -279,7 +308,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMess
         let url:URL
         if let h=handle {url=h.url}
         else {
-            let panel=NSSavePanel()
+            let panel=NSSavePanel();panel.directoryURL=userFolder("startFolder")
             panel.nameFieldStringValue=p["name"] as? String ?? "메모.txt"
             guard panel.runModal() == .OK,let picked=panel.url else {send(["op":"cancel","id":id]);return}
             url=picked
@@ -404,6 +433,29 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMess
         func copy(_ text:String){paste.clearContents();paste.setString(text,forType:.string)}
         do {
             switch op {
+            case "chooseDirectory","resetDirectory","backupsLimit","directoryInfo":
+                let defaults=UserDefaults.standard
+                if op=="backupsLimit",let count=p["limit"] as? Int,(0...500).contains(count) {
+                    if count==0 || confirm("파일별 최근 "+String(count)+"개 백업을 남기고 다음 백업 시 오래된 Quire 버전별 사본을 휴지통으로 보낼까요?") {defaults.set(count,forKey:"backupCount")}
+                } else if op != "directoryInfo" && op != "backupsLimit" {
+                    let key=(p["kind"] as? String)=="backup" ? "backupFolder":"startFolder"
+                    if op=="resetDirectory"{defaults.removeObject(forKey:key)}
+                    else{
+                        let panel=NSOpenPanel();panel.canChooseDirectories=true;panel.canChooseFiles=false
+                        if panel.runModal() == .OK,let url=panel.url {defaults.set(url.path,forKey:key)}
+                    }
+                }
+                send(["op":"directoryInfo","start":defaults.string(forKey:"startFolder") ?? "최근 사용","backup":defaults.string(forKey:"backupFolder") ?? "Application Support","count":defaults.integer(forKey:"backupCount")])
+            case "fileTimes":
+                let requested=(p["tokens"] as? [String] ?? []).prefix(512)
+                let known=requested.compactMap { id in (files[id]?.url ?? largeFiles[id]).map{(id,$0)} }
+                io.async { [self] in
+                    let result=known.map{(id,url)->[String:Any] in
+                        let date=(try? url.resourceValues(forKeys:[.contentModificationDateKey]))?.contentModificationDate
+                        return ["token":id,"modified":Int((date?.timeIntervalSince1970 ?? 0)*1000)]
+                    }
+                    DispatchQueue.main.async { [self] in send(["op":"fileTimes","items":result]) }
+                }
             case "replaceWorkspace":
                 guard let rows=p["rows"] as? [[String:String]], !rows.isEmpty, rows.count<=100,!saving else {throw FileIssue.unreadable}
                 var writes=[(URL,Data,Data)](),seen=Set<URL>()
@@ -530,12 +582,12 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMess
         guard message.frameInfo.isMainFrame,let p=message.body as? [String:Any],let op=p["op"] as? String else {return}
         switch op {
         case "open":
-            let panel=NSOpenPanel();panel.allowsMultipleSelection=true
+            let panel=NSOpenPanel();panel.allowsMultipleSelection=true;panel.directoryURL=userFolder("startFolder")
             if panel.runModal() == .OK {panel.urls.forEach(openURL)}
         case "pluginFolder","runTool","stopTool","openWith","revealFile","topmost","mini","printText":
             guard message.webView===web else {return}
             nativeTool(op,p)
-        case "replaceWorkspace","workspace","refOpen","refRead","textCopy","readClip","writeBinary","udlFolder","quit","allPaths","filePath","parentPath","selectedOpen","selectedShow","web","renameFile","trashFile","viewer","terminal","powershell","firefox","chrome","edge","safari","saveConfig":
+        case "chooseDirectory","resetDirectory","backupsLimit","directoryInfo","fileTimes","replaceWorkspace","workspace","refOpen","refRead","textCopy","readClip","writeBinary","udlFolder","quit","allPaths","filePath","parentPath","selectedOpen","selectedShow","web","renameFile","trashFile","viewer","terminal","powershell","firefox","chrome","edge","safari","saveConfig":
             guard message.webView===web else {return}
             special(op,p)
         case "reload":
@@ -548,7 +600,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMess
                     let encoded=data.base64EncodedString()
                     DispatchQueue.main.async { [self] in
                         files[token]=handle;tails[token]=tail
-                        send(["op":"reload","previous":old,"token":token,"id":id,"rev":rev,"data":encoded])
+                        send(["op":"reload","modified":Int((tail.date?.timeIntervalSince1970 ?? 0)*1000),"previous":old,"token":token,"id":id,"rev":rev,"data":encoded])
                     }
                 } catch { DispatchQueue.main.async { [self] in send(["op":"reload","error":error.localizedDescription]) } }
             }
