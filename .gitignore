@@ -1,0 +1,9 @@
+node_modules/
+build/
+.DS_Store
+__pycache__/
+
+dist/
+*.p12
+*.p8
+.env*
