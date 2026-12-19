@@ -176,6 +176,9 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMess
     private let io = DispatchQueue(label: "local.quire.io", qos: .userInitiated)
     func applicationDidFinishLaunching(_ note: Notification) {
         let cfg = WKWebViewConfiguration()
+        if CommandLine.arguments.contains("--no-session") {
+            cfg.userContentController.addUserScript(WKUserScript(source:"window.quireIndependent=true",injectionTime:.atDocumentStart,forMainFrameOnly:true))
+        }
         cfg.userContentController.add(self, name: "quire")
         web = WKWebView(frame: .zero, configuration: cfg)
         web.uiDelegate = self
@@ -635,6 +638,19 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMess
         case "open":
             let panel=NSOpenPanel();panel.allowsMultipleSelection=true;panel.directoryURL=userFolder("startFolder")
             if panel.runModal() == .OK {panel.urls.forEach(openURL)}
+        case "independent":
+            guard message.webView===web,let token=p["token"] as? String,let file=files[token]?.url ?? largeFiles[token] else {return}
+            guard FileManager.default.isReadableFile(atPath:file.path) else {send(["op":"nativeError","error":"디스크 파일을 찾을 수 없습니다."]);return}
+            let config=NSWorkspace.OpenConfiguration()
+            config.createsNewApplicationInstance=true
+            config.arguments=["--no-session","--file",file.path]
+            let move=p["move"] as? Bool ?? false,rev=p["rev"] as? Int ?? -1
+            NSWorkspace.shared.openApplication(at:Bundle.main.bundleURL,configuration:config) { [weak self] app,error in
+                let success=app != nil && error==nil
+                DispatchQueue.main.async {
+                    self?.send(["op":"independent","token":token,"rev":rev,"move":move,"ok":success])
+                }
+            }
         case "pickRoot","refreshRoot","removeRoot":
             guard message.webView===web else {return}
             if op=="pickRoot" {

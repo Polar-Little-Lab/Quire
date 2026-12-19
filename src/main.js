@@ -3258,6 +3258,12 @@ function refData(ref) {
   });
 }
 function macEvent(p) {
+ if(p.op==="independent"){
+  if(!p.ok)throw Error("새 인스턴스를 시작하지 못했습니다. 원래 탭을 유지합니다.")
+  const d=docs.find(x=>p.token===(x.token||x.page?.token))
+  if(d&&p.move&&!d.dirty&&p.rev===d.rev&&watching!==d&&floating?.d!==d&&!d.page?.edit&&!saves.size)closeDoc(d,true)
+  return true
+ }
  if(p.op==="diskHistory"){
   const panel=$("diskHistory")
   if(panel){
@@ -3864,6 +3870,8 @@ const moreOps = {systemPanel:"파일·검색·성능 설정",incrementalFind:"�
   otherView: "다른 영역으로 이동",
   cloneOther: "다른 영역에 복제",
   switchView: "다음 영역으로 전환",
+  instanceMove:"새 인스턴스로 이동 · 저장된 파일",
+  instanceCopy:"새 인스턴스에서 열기 · 저장된 파일",
   moveWindow: "별도 창으로 이동",
   functionComplete:"함수 이름 자동 완성",
   typeMode: "덮어쓰기 모드",
@@ -4695,6 +4703,13 @@ async function go(cmd) {
         );
         break;
       }
+      case "instanceMove":case "instanceCopy":{
+        const token=current.token||current.page?.token
+        if(!native)throw Error("독립 창은 Mac 앱에서만 지원합니다.")
+        if(!token||current.dirty||current.page?.edit||watching===current||saves.size||current.changedDuringTail||floating?.d===current)throw Error("동기화·추적을 끝내고 파일을 먼저 저장하세요.")
+        native.postMessage({op:"independent",token,move:k==="instanceMove",rev:current.rev})
+        break
+      }
       case "moveWindow": {
         const old = current;
         detach();
@@ -5033,6 +5048,7 @@ async function go(cmd) {
         await protectSession();
         break;
       case "auto":
+        if(window.quireIndependent)throw Error("독립 창에서는 기본 창의 세션을 변경하지 않습니다.")
         if (!auto && (await readStore("now"))?.sealed)
           throw Error(
             "잠긴 복구본이 있습니다. 앱을 다시 열고 암호를 입력하세요.",
@@ -6382,7 +6398,7 @@ function welcome() {
   }
 }
 const storeKey = "quire04:" + location.pathname;
-let auto = !link && get("auto04", true),
+let auto = !link && !window.quireIndependent && get("auto04", true),
   sessionReady = false,
   delay,
   deadline,
@@ -6873,7 +6889,7 @@ async function start() {
   for (const msg of waiting) window.quireReceive(msg);
 }
 function recovery() {
-  if (link) return toast("세션 관리는 기본 창에서 이용하세요.");
+  if (link || window.quireIndependent) return toast("세션 관리는 기본 창에서 이용하세요. 독립 창은 종료 전에 파일을 저장하세요.");
   const caption =
     storeError ||
     (!auto

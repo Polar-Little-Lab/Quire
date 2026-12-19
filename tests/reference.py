@@ -487,3 +487,36 @@ def userLanguages():
   post("LANG_USER_DLG");time.sleep(.45)
   record("LANG_USER_DLG",[k for x,k in children(h) if (x,k) not in before][:50]+[title(d) for d in dialogs()])
 
+
+@stage
+def processWindows():
+ # Only observe new windows that contain our unique synthetic document name.
+ for mode in ["GOTO","LOAD_IN"]:
+  op="VIEW_"+mode+"_NEW_INSTANCE"
+  name="QuireProbe_"+mode+"_instance.txt"
+  with fixture("left",more=[(name,"right")]):
+   before=send(h,2024+7,0,0)
+   post(op)
+   found=[]
+   @cb
+   def visit(win,_):
+    if win!=h and user.IsWindowVisible(win) and name in title(win) and "Notepad++" in title(win):found.append(win)
+    return True
+   for i in range(40):
+    time.sleep(.12);user.EnumWindows(visit,0)
+    if found:break
+   if found:
+    time.sleep(.3)
+    record(op,[True,send(h,2024+7,0,0)<before])
+    for win in found:user.PostMessageW(win,16,0,0)
+    time.sleep(.4)
+   else:print("PROBE_ERROR",op,"instance not observed",flush=True)
+@stage
+def virtualMode():
+ with fixture("abc"):
+  before=sci(2187)
+  sci(2186,1)
+  state=sci(2187)
+  sci(2186,0)
+  record("OVERWRITE",[before,state,sci(2187),body()])
+

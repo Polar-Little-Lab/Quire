@@ -3,6 +3,11 @@ def menu(n):click('more');click('menu:'+n)
 def last():return p.evaluate("bridge.at(-1)")
 click("dismissHint")
 send(op="open",token="abc",name="x.txt",path="/tmp/x.txt",data=payload("abc"))
+menu("instanceCopy");req=last();assert req["op"]=="independent" and not req["move"]
+send(**req,ok=True);assert text()=="abc"
+menu("instanceMove");req=last();assert req["move"]
+p.locator(".cm-content").first.fill("edit")
+send(**req,ok=True);assert text()=="edit"
 click("recovery");assert last()["op"]=="diskHistory"
 send(op="diskHistory",paths=["/tmp/f.txt"],enabled=True)
 click("openDisk:0");assert last()==dict(op="openDisk",index=0,path="/tmp/f.txt")
