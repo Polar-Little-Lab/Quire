@@ -66,7 +66,7 @@ export function visualMarks(pref, d) {
             /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2060\ufeff]/gu,
           )) {
             const n = m[0].codePointAt(0);
-            if (n < 160 ? pref.npc : pref.unicode)
+            if (pref.npc && (n < 160 || pref.unicode))
               widget(
                 r.from + m.index,
                 "U+" + n.toString(16).toUpperCase().padStart(4, "0"),

@@ -1,7 +1,7 @@
+import {jumpBracket,lineCommand} from "./lineCommands.js";
 import {
   copyLineDown,
   deleteLine,
-  splitLine,
   moveLineUp,
   moveLineDown,
   insertBlankLine,
@@ -11,8 +11,6 @@ import {
   lineUncomment,
   toggleBlockComment,
   blockUncomment,
-  cursorMatchingBracket,
-  selectMatchingBracket,
   cursorDocStart,
   cursorDocEnd,
   selectAll,
@@ -24,7 +22,7 @@ import { bytesToHex } from "@noble/hashes/utils.js";
 export const cmds = {
   EDIT_DUP_LINE: ["행 복제", copyLineDown],
   DELETE_LINE: ["행 삭제", deleteLine],
-  EDIT_SPLIT_LINES: ["커서에서 행 나누기", splitLine],
+  EDIT_SPLIT_LINES: ["편집 폭에 맞게 행 나누기", lineCommand],
   EDIT_LINE_UP: ["행 위로 이동", moveLineUp],
   EDIT_LINE_DOWN: ["행 아래로 이동", moveLineDown],
   EDIT_BLANKLINEBELOWCURRENT: ["아래 빈 행 삽입", insertBlankLine],
@@ -34,8 +32,8 @@ export const cmds = {
   EDIT_BLOCK_UNCOMMENT: ["행 주석 제거", lineUncomment],
   EDIT_STREAM_COMMENT: ["블록 주석 전환", toggleBlockComment],
   EDIT_STREAM_UNCOMMENT: ["블록 주석 해제", blockUncomment],
-  SEARCH_GOTOMATCHINGBRACE: ["짝 괄호로 이동", cursorMatchingBracket],
-  SEARCH_SELECTMATCHINGBRACES: ["짝 괄호까지 선택", selectMatchingBracket],
+  SEARCH_GOTOMATCHINGBRACE: ["짝 괄호로 이동", jumpBracket],
+  SEARCH_SELECTMATCHINGBRACES: ["짝 괄호까지 선택", v=>jumpBracket(v,true)],
   CURSOR_START: ["문서 시작으로", cursorDocStart],
   CURSOR_END: ["문서 끝으로", cursorDocEnd],
   EDIT_SELECTALL: ["모두 선택", selectAll],

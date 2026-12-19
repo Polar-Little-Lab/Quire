@@ -6,6 +6,26 @@ ids=json.loads(Path("tests/reference-ids.json").read_text())
 folder=Path("probe-docs").resolve()
 folder.mkdir(exist_ok=True)
 results={}
+
+def clipboard():
+ # Read only text copied by a fixture command on this isolated Actions runner.
+ kernel=c.WinDLL("kernel32")
+ user.GetClipboardData.argtypes=[w.UINT]
+ user.GetClipboardData.restype=w.HANDLE
+ kernel.GlobalSize.argtypes=[w.HANDLE];kernel.GlobalSize.restype=c.c_size_t
+ kernel.GlobalLock.argtypes=[w.HANDLE]
+ kernel.GlobalLock.restype=c.c_void_p
+ kernel.GlobalUnlock.argtypes=[w.HANDLE]
+ if not user.OpenClipboard(None):return None
+ try:
+  handle=user.GetClipboardData(13)
+  if not handle:return None
+  pointer=kernel.GlobalLock(handle)
+  if not pointer:return None
+  try:return c.wstring_at(pointer, min(512,kernel.GlobalSize(handle)//2)).split("\0")[0].replace("\r\n","\n")
+  finally:kernel.GlobalUnlock(handle)
+ finally:user.CloseClipboard()
+
 user.IsWindowVisible.argtypes=[w.HWND]
 user.GetClassNameW.argtypes=[w.HWND,w.LPWSTR,c.c_int]
 user.EnumChildWindows.argtypes=[w.HWND,cb,w.LPARAM]
@@ -63,6 +83,49 @@ def fixture(sample="one two one",ext="txt",more=()):
 def stage(fn):
  try:fn()
  except Exception as e:print("PROBE_ERROR",fn.__name__,repr(e),flush=True)
+
+user.PostMessageW.argtypes=[w.HWND,w.UINT,w.WPARAM,w.LPARAM]
+user.GetDlgCtrlID.argtypes=[w.HWND]
+def title(hwnd):
+ buf=c.create_unicode_buffer(1024);user.GetWindowTextW(hwnd,buf,1024)
+ return buf.value
+def dialogs():
+ pid=w.DWORD();user.GetWindowThreadProcessId(h,c.byref(pid))
+ wins=[]
+ @cb
+ def visit(win,_):
+  pid2=w.DWORD();user.GetWindowThreadProcessId(win,c.byref(pid2))
+  if pid2.value==pid.value and win!=h and user.IsWindowVisible(win):
+   wins.append(win)
+  return True
+ user.EnumWindows(visit,0)
+ return wins
+def post(op):user.PostMessageW(h,273,ids[op],0)
+def agree(op,done):
+ post(op)
+ for _ in range(40):
+  time.sleep(.08)
+  if done():return
+  for d in dialogs():
+   for button,cls in children(d):
+    if cls=="Button" and user.GetDlgCtrlID(button) in [1,6] and title(button).replace('&','').lower() in ['ok','yes','save','save all']:
+     user.PostMessageW(button,245,0,0);break
+ raise TimeoutError((op,[title(d) for d in dialogs()]))
+@stage
+def more_files():
+ with fixture("one"):
+  path.write_bytes(b"two")
+  agree('FILE_RELOAD',lambda:body()=="two")
+  record('FILE_RELOAD',body())
+@stage
+def entrypoints():
+ for op in ["FILE_SAVEAS","FILE_SAVECOPYAS","SEARCH_FIND","SEARCH_REPLACE","SEARCH_FINDINCREMENT","SEARCH_GOTOLINE","DROPLIST_LIST"]:
+  with fixture("hello\nworld",more=[("other.txt","Q")]):
+   before=children(h)
+   post(op);time.sleep(.5)
+   record(op,[title(d) for d in dialogs()] or [k for x,k in children(h) if (x,k) not in before])
+
+
 @stage
 def files():
  with fixture() as _:
@@ -75,7 +138,7 @@ def files():
  with fixture("abc",more=[("other.txt","xyz")]):
   for i in [1,2]:
    run(44085+i);sel(0,1);run(42006)
-  run("FILE_SAVEALL")
+  agree("FILE_SAVEALL",lambda:path.read_text()=="bc" and (folder/"other.txt").read_text()=="yz")
   record("FILE_SAVEALL",[f.read_text() for f in (path,folder/"other.txt")])
 @stage
 def lines():
@@ -123,4 +186,65 @@ def codes():
  for key in ("ANSI","AS_UTF_8","UTF_8","UTF_16BE","UTF_16LE","KOREAN_WIN","EUC_KR"):
   with fixture("ABCD"):
    k="FORMAT_"+key;run(k);record(k,[checked(k),body()])
+
+
+@stage
+def editing():
+ for key,sample in [
+ ("BLOCK_COMMENT","alpha\nbeta"),("BLOCK_COMMENT_SET","alpha\nbeta"),("BLOCK_UNCOMMENT","// alpha\n// beta"),
+ ("STREAM_COMMENT","alpha"),("STREAM_UNCOMMENT","/*alpha*/"),("REDACT_SELECTION","a b\nc\td")]:
+  with fixture(sample,"js"):
+   sel(0,len(sample));run("EDIT_"+key);record("EDIT_"+key,body())
+ with fixture("abcd\nefgh\nijkl"):
+  for key in ["EDIT_BEGINENDSELECT","EDIT_BEGINENDSELECT_COLUMNMODE"]:
+   sel(1,1);run(key);sel(13,13);run(key);record(key,selection())
+@stage
+def colors():
+ with fixture("cat dog cat end cat"):
+  for i in range(1,6):
+   def marked():
+    return [n for n in range(sci(2006)) if any(sci(2507,j,n) for j in range(8,36))]
+   def perform(op,fn):
+    key="SEARCH_"+op.replace("!",str(i))
+    run(key);record(key,fn())
+   sel(0,3);perform("MARKONEEXT!",marked)
+   perform("MARKALLEXT!",marked)
+   perform("GONEXTMARKER!",selection)
+   perform("GOPREVMARKER!",selection)
+   perform("STYLE!TOCLIP",clipboard)
+   perform("UNMARKALLEXT!",marked)
+  sel(0,3);run("SEARCH_MARKALLEXT1");sel(4,7);run("SEARCH_MARKALLEXT2")
+  perform("ALLSTYLESTOCLIP",clipboard);perform("CLEARALLMARKS",marked)
+@stage
+def bookmarks():
+ for op in ["TOGGLE_BOOKMARK","NEXT_BOOKMARK","PREV_BOOKMARK","CLEAR_BOOKMARKS","INVERSEMARKS","CUTMARKEDLINES","COPYMARKEDLINES","PASTEMARKEDLINES","DELETEMARKEDLINES","DELETEUNMARKEDLINES"]:
+  with fixture("one\ntwo\ntri\nend"):
+   sel(0,3);run("EDIT_COPY")
+   for p in [4,12]:
+    sel(p,p);run("SEARCH_TOGGLE_BOOKMARK")
+   sel(0,0);key="SEARCH_"+op;run(key)
+   out=selection() if op.startswith(("NEXT","PREV")) else [i for i in range(4) if sci(2046,i)] if op in ["TOGGLE_BOOKMARK","INVERSEMARKS","CLEAR_BOOKMARKS"] else clipboard() if op=="COPYMARKEDLINES" else body()
+   record(key,out)
+@stage
+def fold():
+ with fixture("if (true) {\n"*8+"run();\n"+"}\n"*8,"js"):
+  time.sleep(.2)
+  def folded():return [i for i in range(8) if not sci(2230,i)]
+  for f,u in [("FOLDALL","UNFOLDALL"),("FOLD_CURRENT","UNFOLD_CURRENT")]+[("FOLD_"+str(i),"UNFOLD_"+str(i)) for i in range(1,9)]:
+   for k in [f,u]:
+    run("VIEW_"+k);record("VIEW_"+k,folded())
+  sel(12,24);run("VIEW_HIDELINES");record("VIEW_HIDELINES",[i for i in range(8) if not sci(2228,i)])
+@stage
+def windows():
+ for op in ["CLOSEALL_BUT_CURRENT","CLOSEALL_BUT_PINNED","CLOSEALL_TOLEFT","CLOSEALL_TORIGHT","CLOSEALL_UNCHANGED"]:
+  with fixture("a",more=[("second.txt","b"),("third.txt","c")]):
+   run(44087);key="FILE_"+op;run(key)
+   record(key,send(h,1024+1000+7,0,0))
+ with fixture("aa",more=[("zz.js","z"),("bb.xml","bbb")]):
+  for k in ids:
+   if k.startswith("WINDOW_SORT"):
+    run(k);names=[]
+    for n in range(1,4):
+     run(44085+n);names.append(next((x for x in ["example.txt","zz.js","bb.xml"] if x in title(h)),"?"))
+    record(k,names)
 

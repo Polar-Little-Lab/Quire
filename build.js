@@ -1,9 +1,10 @@
 import { build } from "esbuild";
 import fs from "node:fs";
+const audit=process.argv.includes("--audit");
 async function bundle(file, define = {}) {
   return (
     await build({
-      entryPoints: [file],
+      ...(audit&&file==="src/main.js"?{stdin:{contents:fs.readFileSync(file,"utf8")+"\n;"+fs.readFileSync("tests/audit.js","utf8"),resolveDir:"src",loader:"js"}}:{entryPoints:[file]}),
       bundle: true,
       minify: true,
       write: false,
@@ -55,7 +56,7 @@ for (let name of Object.keys(
 }
 fs.writeFileSync("dist/Notices.txt", notices);
 fs.writeFileSync(
-  "dist/Quire.html",
+  audit?"dist/audit.html":"dist/Quire.html",
   fs
     .readFileSync("src/page.html", "utf8")
     .replace("/*styles*/", () => fs.readFileSync("src/style.css", "utf8"))

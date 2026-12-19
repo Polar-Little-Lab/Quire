@@ -1,19 +1,30 @@
 import { pattern, expand } from "./regex.js";
+export function extended(value){
+ return value.replace(/\\(?:[nrt0\\]|x[\da-fA-F]{2}|u[\da-fA-F]{4}|d\d{3}|o[0-7]{3}|b[01]{8})/g,t=>{
+ const code=t[1],literal={n:"\n",r:"\r",t:"\t",0:"\0","\\":"\\"}
+ if(Object.hasOwn(literal,code))return literal[code]
+ const n=parseInt(t.slice(2),{x:16,u:16,d:10,o:8,b:2}[code])
+ if(code!=="u"&&n>255)throw Error("확장 문자 값은 255 이하여야 합니다.")
+ return String.fromCharCode(n)
+ }).replace(/\r\n?/g,"\n")
+}
 export function scan({
   text,
   find,
   replace = "",
   rx = false,
   exact = true,
-  limit = 30000,
+  whole=false, ext=false,limit = 30000,
 }) {
   if (!find) return [];
-  const re = rx
+  if(ext&&!rx){find=extended(find);replace=extended(replace)}
+  let re = rx
     ? pattern(find, exact)
     : new RegExp(
         find.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"),
         "gmu" + (exact ? "" : "i"),
       );
+  if(whole&&!rx)re=new RegExp("(?<![\\p{L}\\p{M}\\p{N}_])(?:"+re.source+")(?![\\p{L}\\p{M}\\p{N}_])",re.flags)
   const results = [];
   let size = 0;
   for (const m of text.matchAll(re)) {

@@ -1,0 +1,18 @@
+exec(open("tests/bridge.py").read().split('send(op="open"')[0])
+def menu(n):click('more');click('menu:'+n)
+click("dismissHint")
+send(op='workspace',items=[dict(name='pay.txt',ref='one',path='/data/pay.txt',size=19,webkitRelativePath='data/pay.txt')])
+menu("project1");click("projectFolder");click("projectSearch")
+p.fill("#needle","beta");p.fill("#substitute","완료")
+click("review")
+p.wait_for_function("bridge.at(-1)?.op==='refRead'")
+req=p.evaluate("bridge.at(-1)")
+send(op="range",id=req["id"],data=payload("지급 beta\r\nbeta"))
+click("saveWorkspace")
+r=p.evaluate("bridge.at(-1)")
+assert r['op']=="replaceWorkspace" and r['rows']==[dict(ref='one',before=payload("지급 beta\r\nbeta"),after=payload("지급 완료\r\n완료"))],r['op']
+send(op="workspaceReport",items=[dict(name='/data/pay.txt',status='저장 완료')])
+assert '저장 완료' in p.inner_text("#drawer")
+assert not errors
+print('workspace native mock with Korean and CRLF passed')
+b.close();pw.stop()

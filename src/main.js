@@ -1,3 +1,4 @@
+import {lineCommand} from "./lineCommands.js";
 import { tagPairs } from "./visual.js";
 import { tabOrder } from "./tabOrder.js";
 import { closeBrackets, closeBracketsKeymap } from "@codemirror/autocomplete";
@@ -218,13 +219,13 @@ const presets = ["Minimal", "Paper", "Professional"],
     theme,
     nums: theme !== 1,
     active: theme === 2,
-    wrap: false,
+    wrap: false,indent:true,unicode:true,
     tools: theme === 2,
     side: theme === 1,
     size: theme === 1 ? 17 : 15,
     map: false,
   });
-let pref = get("prefs", { ...defaults(0), mode: "시스템" }),
+let pref = {indent:true,unicode:true,...get("prefs", { ...defaults(0), mode: "시스템" })},
   native = !link && window.webkit?.messageHandlers?.quire,
   system = matchMedia("(prefers-color-scheme:dark)");
 let docs = [],
@@ -432,7 +433,7 @@ function config(d) {
     EditorState.tabSize.of(options.indent[d.lang] || pref.indentSize || 4),
     options.indent[d.lang]
       ? indentUnit.of(" ".repeat(options.indent[d.lang]))
-      : [],
+      : indentUnit.of("\t"),
     EditorView.theme({
       ".cm-content": {
         marginLeft: options.margin + "px",
@@ -592,6 +593,11 @@ function init(d, text) {
           d.dirty = true;
           if (first) tabs();
           if (d === current) {
+            if(searchRange?.d===d&&searchRange.rev===d.rev-1){
+              searchRange.from=u.changes.mapPos(searchRange.from,-1)
+              searchRange.to=u.changes.mapPos(searchRange.to,1)
+              searchRange.rev=d.rev
+            }
             hits = [];
             hit = -1;
             searchVersion++;
@@ -1485,25 +1491,65 @@ async function tryLesson() {
     }
   }
 }
+let searchRange=null,incrementTimer
 function resetSearch() {
+ clearTimeout(incrementTimer)
   searchVersion++;
   hits = [];
   hit = -1;
   for (let x of views) x.view.dispatch({ effects: hitChange.of([]) });
   if ($("count")) $("count").textContent = "";
 }
-function findBar(repl = false) {
+function findBar(repl = false, incremental=false) {
+  const previousScope=searchOpen&&$("inSelection")?.checked
+  resetSearch()
   searchOpen = true;
   const el = $("findbar");
   el.hidden = false;
   el.innerHTML = `<div class="row">${btn("reveal", "", "down", "", "바꾸기 표시 전환")}<input id="needle" placeholder="찾을 내용" aria-label="찾을 내용" spellcheck="false" value="${esc(query.find)}">${btn("case", "Aa", "", query.exact ? "chosen" : "", "대소문자 구분")}${btn("regex", ".* 정규식", "", query.rx ? "chosen" : "", "정규식 사용")}<small id="count"></small>${btn("prev", "", "up", "", "이전")}${btn("next", "", "down", "", "다음")}${btn("practice", "연습", "help")}${btn("endfind", "", "x", "", "닫기")}</div>
  <div id="replacebar" class="row" ${repl ? "" : "hidden"}><textarea id="substitute" rows="1" placeholder="바꿀 내용" aria-label="바꿀 내용"></textarea>${btn("one", "한 건 바꾸기")}${action("all", "모두 바꾸기")}${btn("folder", "파일 검색")}</div>`;
+
+  el.insertAdjacentHTML("beforeend",'<div class="row search-options">'+check("inSelection","선택 영역만",previousScope)+check("findWhole","단어 단위",!!query.whole)+check("findExtended","확장",!!query.ext)+check("findWrap","순환",query.wrap!==false)+check("incremental","즉시 찾기",incremental)+'</div>')
   $("substitute").value = query.replace;
+  const refreshRange=()=>{
+    const m=current.state.selection.main
+    if(!m.empty)searchRange={from:m.from,to:m.to,d:current,rev:current.rev}
+  }
+  if(!previousScope){searchRange=null;refreshRange()}
+  $("inSelection").onchange=()=>{
+    if($("inSelection").checked){
+      if(!searchRange||searchRange.d!==current||searchRange.rev!==current.rev){searchRange=null;refreshRange()}
+      if(!searchRange){$("inSelection").checked=false;toast("먼저 편집기에서 범위를 선택하세요.")}
+    }else searchRange=null
+    resetSearch()
+  }
+  for(const [id,key] of [["findWhole","whole"],["findExtended","ext"],["findWrap","wrap"]]){
+    $(id).onchange=()=>{
+      query[key]=$(id).checked
+      if(query[key]&&["ext","whole"].includes(key)){query.rx=false;el.querySelector('[data-op="regex"]').classList.remove("chosen")}
+      resetSearch()
+    }
+  }
+  $("incremental").onchange=()=>{resetSearch();if($("incremental").checked&&query.find)liveFind()}
+  function liveFind(){
+    incrementTimer=setTimeout(async()=>{
+      try{
+       if(!(await search()))return
+       const start=searchRange&&$("inSelection").checked?searchRange.from:current.state.selection.main.from
+       hit=hits.findIndex(x=>x.from>=start)
+       if(hit<0&&query.wrap===false)return
+       if(hit<0)hit=0
+       const r=hits[hit];v().dispatch({selection:{anchor:r.from,head:r.to},scrollIntoView:true})
+       $("count").textContent=(hit+1)+" / "+hits.length
+      }catch(e){if($("count"))$("count").title=e.message}
+    },150)
+  }
   const input = () => {
     query.find = $("needle").value;
     query.replace = $("substitute").value;
-    resetSearch();
+    resetSearch();if($("incremental").checked&&query.find&&!eventInComposition)liveFind();
   };
+  let eventInComposition=false;$("needle").oncompositionstart=()=>{eventInComposition=true;clearTimeout(incrementTimer)};$("needle").oncompositionend=()=>{eventInComposition=false;input()};
   $("needle").oninput = $("substitute").oninput = input;
   $("needle").onkeydown = (e) => {
     if (e.key === "Enter" && !e.isComposing) go(e.shiftKey ? "prev" : "next");
@@ -1522,7 +1568,10 @@ async function search() {
   let id = ++searchVersion;
   $("count").textContent = "검색 중";
   try {
-    let { result } = await run({ ...query, text: doc().toString() });
+    const scope=$("inSelection")?.checked?searchRange:null
+    if($("inSelection")?.checked&&(!scope||scope.d!==current||scope.rev!==current.rev))throw Error("선택 범위가 바뀌었습니다. 선택 영역만을 끄고 다시 지정하세요.")
+    let { result } = await run({ ...query, text: scope?doc().sliceString(scope.from,scope.to):doc().toString() });
+    if(scope)result=result.map(x=>({...x,from:x.from+scope.from,to:x.to+scope.from}))
     if (id !== searchVersion) return false;
     hits = result;
     hit = -1;
@@ -1530,17 +1579,21 @@ async function search() {
     $("count").textContent = hits.length + "건";
     return hits.length > 0;
   } catch (e) {
+    if(id!==searchVersion)return false;
     if ($("count")) $("count").textContent = "오류";
     throw e;
   }
 }
 async function nextHit(dir) {
   if (!hits.length && !(await search())) return;
-  if (hit < 0) {
-    hit = hits.findIndex((x) => x.from >= current.state.selection.main.head);
-    if (hit < 0) hit = 0;
-    if (dir < 0) hit = (hit + hits.length - 1) % hits.length;
-  } else hit = (hit + dir + hits.length) % hits.length;
+  const m=current.state.selection.main
+  let dest=hit>=0&&hits[hit]?.from===m.from&&hits[hit]?.to===m.to?hit+dir:
+   dir>0?hits.findIndex(x=>x.from>=m.to):hits.findLastIndex(x=>x.to<=m.from)
+  if(dest<0||dest>=hits.length){
+   if(query.wrap===false){toast("더 이상 일치하는 항목이 없습니다.");return}
+   dest=dir>0?0:hits.length-1
+  }
+  hit=dest
   let h = hits[hit];
   revealRange(v(), h.from, h.to);
   $("count").textContent = hit + 1 + " / " + hits.length;
@@ -3629,7 +3682,7 @@ function coveragePanel() {
   refresh();
 }
 
-const moreOps = {
+const moreOps = {incrementalFind:"입력 즉시 찾기",
   matrix: "Notepad++ 기능 대조표",
   VIEW_GOTO_START: "현재 탭 맨 앞으로",
   VIEW_GOTO_END: "현재 탭 맨 뒤로",
@@ -3995,7 +4048,7 @@ async function go(cmd) {
     if (Object.hasOwn(cmds, k)) {
       if (current.lock && k.startsWith("EDIT_") && k !== "EDIT_SELECTALL")
         throw Error("읽기 전용입니다.");
-      cmds[k][1](v());
+      if(k==="EDIT_SPLIT_LINES")lineCommand(v(),false,options.ruler);else cmds[k][1](v());
       v().focus();
       return;
     }
@@ -4401,7 +4454,7 @@ async function go(cmd) {
         break;
       case "flip": {
         if (arg === "all")
-          for (const name of ["spaces", "npc", "eol", "unicode"])
+          for (const name of ["spaces", "npc", "eol"])
             pref[name] = !pref.all;
         if (arg === "all") pref.all = !pref.all;
         else pref[arg] = !pref[arg];
@@ -4547,7 +4600,7 @@ async function go(cmd) {
         const find = current.state.sliceDoc(r.from, r.to),
           dir = k.endsWith("Next") ? 1 : -1;
         if (k.startsWith("sel")) {
-          query = { ...query, find, rx: false };
+          query = { ...query, find, rx: false,ext:false,whole:false };
           findBar();
           resetSearch();
         }
@@ -4982,6 +5035,7 @@ async function go(cmd) {
       case "redo":
         redo(v());
         break;
+      case "incrementalFind":findBar(false,true);break;
       case "find":
       case "replace":
         findBar(k === "replace");
@@ -4996,6 +5050,7 @@ async function go(cmd) {
       case "regex": {
         const key = k === "case" ? "exact" : "rx";
         query[key] = !query[key];
+        if(query.rx){query.ext=query.whole=false;$("findWhole").checked=$("findExtended").checked=false}
         resetSearch();
         $("findbar")
           .querySelector('[data-op="' + k + '"]')
@@ -5018,12 +5073,14 @@ async function go(cmd) {
           const h = hits[hit];
           change(h);
           v().dispatch({ selection: { anchor: h.from + h.insert.length } });
+          if(h.from!==h.to)await nextHit(1)
         }
         break;
       case "all":
         if (await search()) {
           const count = hits.length;
-          if (confirm(count + "건을 바꿀까요?")) {
+          const sample=hits.slice(0,3).map(x=>JSON.stringify(doc().sliceString(x.from,Math.min(x.to,x.from+60)))+" → "+JSON.stringify(x.insert.slice(0,60))).join("\n")
+          if (confirm(($("inSelection").checked?"선택 영역에서 ":"현재 문서에서 ")+count + "건을 바꿀까요?\n"+sample)) {
             change(hits);
             recordOp({ kind: "rx", ...query });
             toast(count + "건 변경 · ⌘Z로 취소");
@@ -5274,7 +5331,7 @@ async function go(cmd) {
           note(
             "단어를 선택하고 원하는 범위를 고르세요. 선택한 뒤 입력하면 동시에 바뀝니다.",
           ) +
-            check("multiCase", "대소문자 구분", true) +
+            check("multiCase", "대소문자 구분", false) +
             check("multiWord", "단어 단위", false) +
             btn("multi:all", "모두 선택") +
             btn("multi:next", "다음 선택 추가") +
@@ -5388,22 +5445,7 @@ async function go(cmd) {
           insert: "\n",
         });
         break;
-      case "joinLines": {
-        const s = current.state.selection.main,
-          from = doc().lineAt(s.from).from,
-          to = s.empty
-            ? doc().line(Math.min(doc().lines, doc().lineAt(s.to).number + 1))
-                .to
-            : doc().lineAt(Math.max(s.from, s.to - 1)).to;
-        change({
-          from,
-          to,
-          insert: current.state
-            .sliceDoc(from, to)
-            .replace(/[ \t]*\n[ \t]*/g, " "),
-        });
-        break;
-      }
+      case "joinLines":lineCommand(v(),true);break;
       case "insertTime":
       case "maskText":
         change(
