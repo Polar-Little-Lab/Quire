@@ -1,3 +1,20 @@
+export function tabStops(text,expand,leading=false,width=4){
+ let col=0,out="",indent=true
+ for(let i=0;i<text.length;){
+ const c=String.fromCodePoint(text.codePointAt(i))
+ const step=width-col%width
+ if(c==="\n"){col=0;out+=c;indent=true;i++;continue}
+ if(c==="\t"){out+=expand?" ".repeat(step):c;col+=step;i++;continue}
+ if(c===" "&&!expand&&(!leading||indent)&&text.startsWith(" ".repeat(step),i)&&(step>1||/[ \t]/.test(text[i+1]||""))){out+="\t";col+=step;i+=step;continue}
+ if(c!==" ")indent=false
+ out+=c;col++;i+=c.length
+ }
+ return out
+}
+export function linesJoin(text){
+ return text.replace(/ *\n+/g,(match,index)=>match.startsWith(" ")?match.replaceAll("\n",""):index?" ":"")
+}
+
 const letters = (s, fn) => s.replace(/\p{L}/gu, fn);
 const title = (s) =>
   s.replace(/(^|[^\p{L}\p{N}])(\p{L})/gu, (_, a, b) => a + b.toUpperCase());
@@ -64,7 +81,7 @@ export const transforms = [
   ["TRIMLINEHEAD", "행 앞 공백 제거", each((s) => s.trimStart())],
   ["TRIMTRAILING", "행 뒤 공백 제거", each((s) => s.trimEnd())],
   ["TRIM_BOTH", "행 양끝 공백 제거", each((s) => s.trim())],
-  ["EOL2WS", "줄바꿈을 공백으로", (s) => s.replaceAll("\n", " ")],
+  ["EOL2WS", "줄바꿈을 공백으로", linesJoin],
   [
     "TRIMALL",
     "행 양끝 공백 제거 후 합치기",
@@ -74,13 +91,9 @@ export const transforms = [
         .map((x) => x.trim())
         .join(" "),
   ],
-  ["TAB2SW", "탭 → 공백 4칸", (s) => s.replaceAll("\t", "    ")],
-  ["SW2TAB_ALL", "공백 4칸 → 탭", (s) => s.replaceAll("    ", "\t")],
-  [
-    "SW2TAB_LEADING",
-    "들여쓰기 공백 4칸 → 탭",
-    (s) => s.replace(/^[ \t]+/gm, (t) => t.replaceAll("    ", "\t")),
-  ],
+  ["TAB2SW","탭 → 다음 탭 위치까지 공백",s=>tabStops(s,true)],
+  ["SW2TAB_ALL","공백 → 탭",s=>tabStops(s,false)],
+  ["SW2TAB_LEADING","들여쓰기 공백 → 탭",s=>tabStops(s,false,true)],
   ["REMOVEEMPTYLINES", "빈 행 삭제", (s) => s.replace(/^(\n|$)/gm, "")],
   [
     "REMOVEEMPTYLINESWITHBLANK",
