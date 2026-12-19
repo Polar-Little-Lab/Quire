@@ -10,7 +10,7 @@ for arch in arm64 x86_64; do
   xcrun swiftc -swift-version 5 -Osize -target "${arch}-apple-macosx14.0" -framework Cocoa -framework WebKit mac/main.swift -o "build/Quire-$arch"
 done
 xcrun lipo -create build/Quire-arm64 build/Quire-x86_64 -output "$app/Contents/MacOS/Quire"
-xcrun lipo -verify_arch arm64 x86_64 "$app/Contents/MacOS/Quire"
+xcrun lipo "$app/Contents/MacOS/Quire" -verify_arch arm64 x86_64
 cp mac/Info.plist "$app/Contents/Info.plist"
 cp dist/Quire.html dist/Notices.txt "$app/Contents/Resources/"
 plutil -lint "$app/Contents/Info.plist"
