@@ -1,3 +1,10 @@
+import { extra, extensions, customLanguage, outline } from "./languages.js";
+import {
+  autocompletion,
+  completeAnyWord,
+  startCompletion,
+  completeFromList,
+} from "@codemirror/autocomplete";
 import { numberLabel } from "./core.js";
 import { transforms } from "./transforms.js";
 import {
@@ -293,6 +300,7 @@ function error(e) {
   toast(msg);
 }
 const langs = {
+  ...extra,
   "일반 텍스트": () => [],
   SQL: sql,
   JSON: json,
@@ -305,8 +313,20 @@ const langs = {
   Python: python,
   Markdown: markdown,
 };
+let custom = get("customLang", []);
+const baseExtensions = new Map(extensions);
+function registerLangs() {
+  extensions.clear();
+  for (const [x, name] of baseExtensions) extensions.set(x, name);
+  for (const item of custom) {
+    langs[item.name] = customLanguage(item);
+    for (const ext of item.ext.split(/\s+/)) extensions.set(ext, item.name);
+  }
+}
+registerLangs();
 const infer = (n) =>
-  ({
+  extensions.get(n.toLowerCase().split(".").pop()) ||
+  {
     js: "JavaScript",
     ts: "TypeScript",
     java: "Java",
@@ -317,7 +337,8 @@ const infer = (n) =>
     css: "CSS",
     md: "Markdown",
     py: "Python",
-  })[n.toLowerCase().split(".").pop()] || "일반 텍스트";
+  }[n.toLowerCase().split(".").pop()] ||
+  "일반 텍스트";
 const style = HighlightStyle.define([
   {
     tag: [t.keyword, t.modifier, t.operatorKeyword, t.controlKeyword],
@@ -396,7 +417,20 @@ function config(d) {
     foldGutter(),
     pref.active ? [highlightActiveLine(), highlightActiveLineGutter()] : [],
     pref.wrap ? EditorView.lineWrapping : [],
-    d.large ? [] : langs[d.lang](),
+    d.large
+      ? []
+      : [
+          langs[d.lang](),
+          autocompletion({ activateOnTyping: true, maxRenderedOptions: 30 }),
+          EditorState.languageData.of(() => [
+            { autocomplete: completeAnyWord },
+            ...custom
+              .filter((x) => x.name === d.lang)
+              .map((x) => ({
+                autocomplete: completeFromList(x.words.split(/[\s,]+/)),
+              })),
+          ]),
+        ],
     EditorState.readOnly.of(
       d === watching || (!!d.page && (!d.page.edit || d.page.busy)),
     ),
@@ -1130,6 +1164,11 @@ function look() {
     btn("more", "", "more", "", "모든 명령");
   $("tools").innerHTML = [
     ["col", "열 편집"],
+    ["complete", "자동 완성", "Ctrl+Space"],
+    ["outline", "함수 목록"],
+    ["language", "언어 및 사용자 정의"],
+    ["clips", "클립보드 기록"],
+    ["keys", "단축키 지정"],
     ["replace", "바꾸기"],
     ["folder", "파일 검색", "find"],
     ["macro", "매크로"],
@@ -1684,7 +1723,7 @@ function settings() {
  })
    .map(([k, l]) => check(k, l, pref[k]))
    .join("")}</div>
- ${note("테마를 고르면 해당 레이아웃 기본값이 적용됩니다. 아래 항목을 개별적으로 바꿀 수 있어요.")}<div class="row">${btn("reset", "기본값 복원")}<span class="end"></span>${action("hide", "완료")}</div></div>`,
+ ${note("테마를 고르면 해당 레이아웃 기본값이 적용됩니다. 아래 항목을 개별적으로 바꿀 수 있어요.")}<div class="row">${btn("reset", "기본값 복원")}${btn("keys", "단축키 지정")}<span class="end"></span>${action("hide", "완료")}</div></div>`,
   );
   for (let k of [
     "mode",
@@ -2205,11 +2244,13 @@ function choosePair(compare) {
   );
 }
 function compareWith(d) {
+  if (d === watching || d.page || current === watching || current.page)
+    throw Error("일반 문서 두 개를 열어 병합하세요.");
   const a = current;
   if (a.state.doc.length + d.state.doc.length > 2000000)
     throw Error("비교는 두 문서 합계 200만 문자까지 지원합니다.");
   modal(
-    "나란히 비교 · 읽기 전용",
+    "비교 및 병합 · 가운데 화살표로 변경 선택",
     '<div class="compareHead"><b>' +
       esc(a.name) +
       "</b><b>" +
@@ -2217,7 +2258,10 @@ function compareWith(d) {
       '</b></div><div id="diff"></div><div class="row inside">' +
       btn("diffprev", "이전 차이", "up") +
       btn("diffnext", "다음 차이", "down") +
-      '<small id="num"></small></div>',
+      '<small id="num"></small>' +
+      btn("reverseMerge", "방향 전환") +
+      btn("mergeApply", "왼쪽 탭에 반영", "", "primary") +
+      "</div>",
     true,
   );
   const opts = (x) => ({
@@ -2235,8 +2279,13 @@ function compareWith(d) {
     a: opts(a),
     b: opts(d),
     highlightChanges: true,
+    revertControls: "b-to-a",
   });
   merger.idx = -1;
+  merger.target = a;
+  merger.left = a;
+  merger.right = d;
+  merger.revisions = [a.rev, d.rev];
   $("num").textContent = merger.chunks.length + "곳 차이";
 }
 function prettyXML(text) {
@@ -2271,6 +2320,167 @@ function prettyXML(text) {
     })
     .join("\n");
 }
+const clips = [],
+  shortcuts = get("keys", {}),
+  keyCommands = {
+    outline: "함수 목록",
+    clips: "클립보드 기록",
+    macro: "매크로",
+    transforms: "문자 변환",
+    complete: "자동 완성",
+    compare: "파일 비교",
+    tabOptions: "탭 관리",
+    language: "언어",
+    marks: "북마크",
+    tailmenu: "로그 모니터링",
+    split: "분할",
+    map: "문서 맵",
+    recovery: "세션과 복구",
+    help: "가이드",
+    extras: "편집 도구",
+  };
+function chord(e) {
+  return [
+    e.ctrlKey ? "Ctrl" : "",
+    e.metaKey ? "⌘" : "",
+    e.altKey ? "Alt" : "",
+    e.shiftKey ? "Shift" : "",
+    e.code.replace(/^Key|^Digit/, ""),
+  ]
+    .filter(Boolean)
+    .join("+");
+}
+function keysPanel() {
+  if ($("modal").open) hide();
+  show(
+    "keys",
+    "단축키",
+    note(
+      "명령을 누른 뒤 Ctrl, ⌘ 또는 Alt와 함께 새 키를 누르세요. 운영체제가 가로채는 조합은 피하세요. 삭제 키로 해제합니다.",
+    ) +
+      Object.entries(keyCommands)
+        .map(([id, label]) =>
+          btn(
+            "bind:" + id,
+            label +
+              "<small class='end'>" +
+              esc(shortcuts[id] || "설정") +
+              "</small>",
+            "",
+            "",
+            label,
+          ),
+        )
+        .join("") +
+      btn("resetKeys", "추가 단축키 모두 삭제"),
+    "기본과 단축키",
+  );
+}
+function captureKey(id) {
+  modal(
+    "단축키 지정",
+    '<div class="inside">' +
+      esc(keyCommands[id]) +
+      " · 키를 누르세요. Esc로 취소합니다.</div>",
+  );
+  const dialog = $("modal");
+  dialog.onkeydown = (e) => {
+    if (e.key === "Escape" || /^(Shift|Alt|Meta|Control)/.test(e.code)) return;
+    e.preventDefault();
+    if (e.key === "Delete" || e.key === "Backspace") delete shortcuts[id];
+    else {
+      if (!e.metaKey && !e.ctrlKey && !e.altKey)
+        return error(Error("보조 키를 함께 누르세요."));
+      const key = chord(e);
+      if (Object.entries(shortcuts).some(([n, k]) => n !== id && k === key))
+        return error(Error("이미 사용 중인 조합입니다."));
+      if (/^(?:Ctrl|⌘)\+(?:C|X|V|A|S|Z|W|Q|N|O|F|P|R|T)$/.test(key))
+        return error(Error("기본 단축키와 겹칩니다."));
+      shortcuts[id] = key;
+    }
+    set("keys", shortcuts);
+    hide();
+    keysPanel();
+  };
+  dialog.addEventListener(
+    "close",
+    () => {
+      dialog.onkeydown = null;
+    },
+    { once: true },
+  );
+}
+function userLang(name) {
+  const saved = custom.find((x) => x.name === name);
+  modal(
+    "사용자 정의 언어",
+    '<div class="inside">' +
+      field(
+        "이름",
+        '<input id="langName" maxlength="32" value="' +
+          esc(saved?.name || "") +
+          '">',
+      ) +
+      field(
+        "확장자 · 공백으로 구분",
+        '<input id="langExt" placeholder="dsl conf" value="' +
+          esc(saved?.ext || "") +
+          '">',
+      ) +
+      field(
+        "한 줄 주석",
+        '<input id="langComment" maxlength="8" value="' +
+          esc(saved?.comment || "") +
+          '">',
+      ) +
+      field(
+        "키워드",
+        '<textarea id="langWords" rows="5">' +
+          esc(saved?.words || "") +
+          "</textarea>",
+      ) +
+      action("saveLang", "저장 및 적용") +
+      "</div>",
+  );
+}
+function filteredTools(id, title, body, tip) {
+  show(
+    id,
+    title,
+    '<input type="search" class="quick" id="quick" placeholder="이름 검색" aria-label="이름 검색">' +
+      body,
+    tip,
+  );
+  $("quick").oninput = (e) => {
+    for (const b of $("drawer").querySelectorAll(".inside button"))
+      b.hidden = !b.textContent
+        .toLowerCase()
+        .includes(e.target.value.toLowerCase());
+  };
+  $("quick").focus();
+}
+for (const type of ["copy", "cut"])
+  document.addEventListener(
+    type,
+    (e) => {
+      if (!e.target.closest(".cm-content") || !v()) return;
+      const t = v()
+        .state.selection.ranges.map((r) =>
+          r.empty
+            ? doc().lineAt(r.head).text
+            : current.state.sliceDoc(r.from, r.to),
+        )
+        .join("\n");
+      if (!t || t.length > 100000) return;
+      const at = clips.indexOf(t);
+      if (at >= 0) clips.splice(at, 1);
+      clips.unshift(t);
+      clips.splice(30);
+      if (drawer === "clips") go("clips");
+    },
+    true,
+  );
+
 function settingsMenu() {
   const list = [
     ["new", "새 문서", "⌘N"],
@@ -2280,6 +2490,11 @@ function settingsMenu() {
     ["undo", "실행 취소", "⌘Z"],
     ["redo", "다시 실행", "⇧⌘Z"],
     ["col", "열 편집"],
+    ["complete", "자동 완성", "Ctrl+Space"],
+    ["outline", "함수 목록"],
+    ["language", "언어 및 사용자 정의"],
+    ["clips", "클립보드 기록"],
+    ["keys", "단축키 지정"],
     ["find", "찾기", "⌘F"],
     ["replace", "바꾸기", "⌥⌘F"],
     ["folder", "여러 파일 검색", "⇧⌘F"],
@@ -2855,18 +3070,123 @@ async function go(cmd) {
       case "goto":
         gotoLine(+prompt("이동할 행 번호"));
         break;
-      case "language":
-        show(
-          "language",
-          "언어",
-          Object.keys(langs)
-            .map((n) =>
-              btn("lang:" + n, n, n === current.lang ? "check" : "code"),
-            )
-            .join(""),
+      case "complete":
+        v().focus();
+        startCompletion(v());
+        break;
+      case "keys":
+        keysPanel();
+        break;
+      case "bind":
+        captureKey(arg);
+        break;
+      case "resetKeys":
+        for (const k of Object.keys(shortcuts)) delete shortcuts[k];
+        set("keys", shortcuts);
+        keysPanel();
+        break;
+      case "outline": {
+        const list = outline(doc());
+        filteredTools(
+          "outline",
+          "함수 목록",
+          note(
+            list.length +
+              "개 · 선언과 제목을 행별로 찾습니다. 최대 4,000개입니다.",
+          ) +
+            list
+              .map((x) =>
+                btn(
+                  "line:" + x.line,
+                  esc(x.label) + "<small class='end'>" + x.line + "</small>",
+                  "code",
+                  "",
+                  x.label,
+                ),
+              )
+              .join(""),
           "도구와 FAQ",
         );
         break;
+      }
+      case "clips":
+        show(
+          "clips",
+          "클립보드 기록",
+          note(
+            "이 창에서 복사하거나 잘라낸 최근 30개 항목입니다. 창을 닫으면 사라집니다.",
+          ) +
+            btn("wipeClips", "기록 삭제", "del") +
+            clips
+              .map((t, i) =>
+                btn(
+                  "clip:" + i,
+                  esc(t.slice(0, 110)),
+                  "file",
+                  "",
+                  t.slice(0, 110),
+                ),
+              )
+              .join(""),
+          "도구와 FAQ",
+        );
+        break;
+      case "wipeClips":
+        clips.length = 0;
+        go("clips");
+        break;
+      case "clip":
+        change(
+          current.state.selection.ranges.map(({ from, to }) => ({
+            from,
+            to,
+            insert: clips[arg],
+          })),
+        );
+        v().focus();
+        break;
+      case "userLang":
+        userLang(current.lang);
+        break;
+      case "saveLang": {
+        const item = {
+          name: $("langName").value.trim(),
+          words: $("langWords").value.trim(),
+          comment: $("langComment").value,
+          ext: $("langExt").value.trim().toLowerCase(),
+        };
+        if (
+          !/^[\p{L}\d _+.#-]{1,32}$/u.test(item.name) ||
+          !item.ext.split(/\s+/).every((x) => /^[\w-]+$/.test(x)) ||
+          item.ext.length > 255 ||
+          !item.words
+        )
+          throw Error("이름, 확장자, 키워드를 확인하세요.");
+        if (item.name in langs && !custom.some((x) => x.name === item.name))
+          throw Error("다른 언어 이름을 사용하세요.");
+        custom = custom.filter((x) => x.name !== item.name).concat(item);
+        set("customLang", custom);
+        registerLangs();
+        current.lang = item.name;
+        hide();
+        mount();
+        closeDrawer();
+        break;
+      }
+      case "language":
+        filteredTools(
+          "language",
+          "언어",
+          btn("userLang", "사용자 정의 언어", "settings") +
+            Object.keys(langs)
+              .map((n) =>
+                btn("lang:" + n, n, n === current.lang ? "check" : "code"),
+              )
+              .join(""),
+          "도구와 FAQ",
+        );
+        break;
+
       case "lang":
         current.lang = arg;
         mount();
@@ -2939,6 +3259,39 @@ async function go(cmd) {
       case "pair":
         compareWith(d);
         break;
+      case "reverseMerge": {
+        const m = merger;
+        if (
+          m.a.state.doc.toString() !== m.left.state.doc.toString() ||
+          m.b.state.doc.toString() !== m.right.state.doc.toString()
+        )
+          throw Error("선택한 변경을 먼저 반영하거나 창을 다시 여세요.");
+        m.target = m.target === m.left ? m.right : m.left;
+        m.reconfigure({
+          revertControls: m.target === m.left ? "b-to-a" : "a-to-b",
+        });
+        $("modal").querySelector('[data-op="mergeApply"]').textContent =
+          m.target === m.left ? "왼쪽 탭에 반영" : "오른쪽 탭에 반영";
+        break;
+      }
+      case "mergeApply": {
+        const m = merger,
+          target = m.target;
+        if (
+          m.left.rev !== m.revisions[0] ||
+          m.right.rev !== m.revisions[1] ||
+          !docs.includes(target)
+        )
+          throw Error("원문이 변경됐습니다. 비교를 다시 여세요.");
+        const insert = (target === m.left ? m.a : m.b).state.doc.toString();
+        if (target.state.doc.toString() === insert)
+          throw Error("가운데 화살표로 반영할 부분을 먼저 선택하세요.");
+        hide();
+        switchTo(target);
+        change({ from: 0, to: doc().length, insert });
+        toast("병합 완료 · 저장 전 실행 취소 가능");
+        break;
+      }
       case "diffprev":
       case "diffnext": {
         let len = merger.chunks.length;
@@ -3050,6 +3403,15 @@ document.addEventListener(
         e.preventDefault();
         hide();
       }
+      return;
+    }
+    const customOp = Object.keys(keyCommands).find(
+      (id) => shortcuts[id] === chord(e),
+    );
+    if (customOp && e.target.closest(".cm-content")) {
+      e.preventDefault();
+      e.stopPropagation();
+      go(customOp);
       return;
     }
     let op;

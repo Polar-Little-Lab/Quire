@@ -1057,3 +1057,22 @@ button:disabled {
 .tablist button[hidden] {
   display: none;
 }
+.quick {
+  width: 100%;
+  margin-bottom: 10px;
+}
+.cm-merge-revert button {
+  color: var(--blue);
+  background: var(--tint);
+  cursor: pointer;
+}
+.cm-tooltip-autocomplete {
+  color: var(--text);
+  background: var(--bg) !important;
+}
+.form textarea {
+  width: 100%;
+}
+#drawer .inside button[hidden] {
+  display: none;
+}
