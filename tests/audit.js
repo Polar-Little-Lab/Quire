@@ -440,10 +440,29 @@ window.audit = async () => {
   }
   resetTabs([["example.txt", "abc"]]);
   await go("record");
-  v().dispatch({ changes: { from: 0, to: 1 }, userEvent: "delete.forward" });
+  await go("deleteText");
   result.MACRO_STARTRECORDINGMACRO = text();
   await check("MACRO_STOPRECORDINGMACRO", "record");
-  await check("MACRO_PLAYBACKRECORDEDMACRO", "macroEnd");
+  await go("macroPlay");
+  const replayCases = [text()];
+  resetTabs([["example.txt", "abcdef"]]);
+  await go("record");
+  await go("deleteText");
+  await go("record");
+  await go("macroPlay");
+  replayCases.push(text());
+  resetTabs([["example.txt", "abc"]]);
+  await go("record");
+  v().dispatch({
+    changes: { from: 0, insert: "x" },
+    selection: { anchor: 1 },
+    userEvent: "input.type",
+  });
+  replayCases.push(text());
+  await go("record");
+  await go("macroPlay");
+  replayCases.push(text());
+  result.MACRO_PLAYBACKRECORDEDMACRO = replayCases;
   await check("MACRO_RUNMULTIMACRODLG", "macro", () => !!$("times"));
   resetTabs([["example.txt", "abcd\nefgh\nijkl\nmnop"]]);
   for (const pos of [1, 11]) {
@@ -655,7 +674,7 @@ window.audit = async () => {
     return "Recorded";
   };
   await go("record");
-  v().dispatch({ changes: { from: 0, to: 1 }, userEvent: "delete.forward" });
+  await go("deleteText");
   await go("record");
   await check(
     "MACRO_SAVECURRENTMACRO",
@@ -749,5 +768,28 @@ window.audit = async () => {
     );
   }
 
+  for (const [key, action] of [
+    ["GOTO", "instanceMove"],
+    ["LOAD_IN", "instanceCopy"],
+  ]) {
+    resetTabs([
+      ["example.txt", "left"],
+      ["second.txt", "right"],
+    ]);
+    const active = current;
+    active.token = "document";
+    await go(action);
+    const request = messages.at(-1);
+    const ok = request?.op === "independent" && request.token === active.token;
+    if (ok) macEvent({ ...request, ok: true });
+    result["VIEW_" + key + "_NEW_INSTANCE"] = [ok, !docs.includes(active)];
+  }
+  resetTabs([["example.txt", "abc"]]);
+  const states = [Number(modeOverwrite)];
+  for (let i = 0; i < 2; i++) {
+    await go("typeMode");
+    states.push(Number(modeOverwrite));
+  }
+  result.E19 = [...states, text()];
   return result;
 };

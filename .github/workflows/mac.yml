@@ -146,11 +146,15 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: Notepad-plus-plus-comparison
-      - run: npm ci && node build.js --audit
+      - run: npm ci && npm run build && node build.js --audit
       - run: |
           python -m venv .venv
           .venv/bin/pip install playwright
-          CHROME=$(command -v google-chrome) .venv/bin/python tests/audit.py reference.json
+          export CHROME=$(command -v google-chrome)
+          .venv/bin/python tests/audit.py reference.json
+          for suite in details locations check-search mark_fold partial_recovery native_batch rc2 native_rc2 settings_xml charset_choice parity_edges; do
+            .venv/bin/python "tests/$suite.py"
+          done
       - if: always()
         uses: actions/upload-artifact@v4
         with:

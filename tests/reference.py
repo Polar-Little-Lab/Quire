@@ -101,6 +101,13 @@ def dialogs():
   return True
  user.EnumWindows(visit,0)
  return wins
+def await_dialog(max_seconds=4):
+ end=time.monotonic()+max_seconds
+ while time.monotonic()<end:
+  time.sleep(.1)
+  titles=[title(d) for d in dialogs() if title(d)]
+  if titles:return titles
+ return []
 def post(op):user.PostMessageW(h,273,ids[op],0)
 def agree(op,done):
  post(op)
@@ -123,8 +130,8 @@ def entrypoints():
  for op in ["FILE_SAVEAS","FILE_SAVECOPYAS","SEARCH_FIND","SEARCH_REPLACE","SEARCH_FINDINCREMENT","SEARCH_GOTOLINE","DROPLIST_LIST"]:
   with fixture("hello\nworld",more=[("other.txt","Q")]):
    before=children(h)
-   post(op);time.sleep(.5)
-   record(op,[title(d) for d in dialogs()] or [k for x,k in children(h) if (x,k) not in before])
+   post(op)
+   record(op,await_dialog(.6 if op in ["DROPLIST_LIST","SEARCH_FINDINCREMENT"] else 4) or [k for x,k in children(h) if (x,k) not in before])
 
 
 @stage
@@ -301,7 +308,7 @@ def sidepanels():
 def more_dialogs():
  for k in ["VIEW_SUMMARY","SETTING_SHORTCUT_MAPPER","LANGSTYLE_CONFIG_DLG","LANG_USER_DLG","SEARCH_FINDINFILES","SEARCH_MARK","WINDOW_WINDOWS","SEARCH_FINDCHARINRANGE","EDIT_CHANGESEARCHENGINE","FILE_SAVESESSION","FILE_LOADSESSION","TOOL_MD5_GENERATE","TOOL_SHA1_GENERATE","TOOL_SHA256_GENERATE","TOOL_SHA512_GENERATE","TOOL_MD5_GENERATEFROMFILE","TOOL_SHA1_GENERATEFROMFILE","TOOL_SHA256_GENERATEFROMFILE","TOOL_SHA512_GENERATEFROMFILE"]:
   with fixture():
-   post(k);time.sleep(.4);record(k,[title(d) for d in dialogs()])
+   post(k);record(k,await_dialog(.5 if k=="LANG_USER_DLG" else 4))
 
 
 @stage
@@ -341,8 +348,7 @@ def otherDialogs():
   with fixture("abc"):
    if name.startswith("MACRO_"):
     run("MACRO_STARTRECORDINGMACRO");run(42006);run("MACRO_STOPRECORDINGMACRO")
-   post(name);time.sleep(.5)
-   record(name,[title(d) for d in dialogs()])
+   post(name);record(name,await_dialog(.6 if name=="CONFUPDATERPROXY" else 4))
 @stage
 def markDefault():
  with fixture("cat dog cat cat"):
@@ -440,7 +446,7 @@ def saveVariants():
    out=folder/(op+".txt")
    out.unlink(missing_ok=True)
    run(42006)
-   post(op);time.sleep(.6)
+   post(op);await_dialog();time.sleep(.35)
    d=next(x for x in dialogs() if title(x) in ("Save As","Save a Copy As"))
    field=next(x for x,k in children(d) if k=="Edit" and value(x) in ("example","example.txt"))
    send(field,177,0,-1)

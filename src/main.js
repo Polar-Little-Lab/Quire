@@ -1807,7 +1807,7 @@ function macroPane() {
   );
 }
 const opName = (o) =>
-  o.kind==="transform"?transforms.find(x=>x[0]===o.id)?.[1]||o.id:o.kind === "input"
+  o.kind==="menuDelete"?"메뉴 삭제 · 재생 시 앞쪽 2글자 삭제":o.kind==="transform"?transforms.find(x=>x[0]===o.id)?.[1]||o.id:o.kind === "input"
     ? "입력 " + o.text.length + "자 · 삭제 " + o.remove + "자"
     : o.kind === "motion"
       ? "커서 이동 " + o.lines + "행 · " + o.delta + "열"
@@ -1821,7 +1821,7 @@ const opName = (o) =>
 async function play(list, times = 1) {
   if(current.lock||current.page||current===watching)throw Error("일반 편집 문서에서만 재생할 수 있습니다.")
   if(times==="end"){
-    if(!list.some(x=>x.kind==="motion"||x.kind==="input"))return play(list,1)
+    if(!list.some(x=>x.kind==="motion"||x.kind==="input"||x.kind==="menuDelete"))return play(list,1)
     const d=current,base=d.state
     const {result:r}=await run({text:base.doc.toString(),ops:list,cursor:base.selection.main.head,repeat:times})
     if(d!==current||doc()!==base.doc)throw Error("문서가 바뀌었습니다.")
@@ -1837,7 +1837,7 @@ async function play(list, times = 1) {
     times * list.length > 100000
   )
     throw Error("반복 횟수를 줄이세요. 최대 1만 회, 총 10만 동작입니다.");
-  if (list.some((x) => ["motion", "input"].includes(x.kind))) {
+  if (list.some((x) => ["motion", "input", "menuDelete"].includes(x.kind))) {
     const target = current,
       base = target.state,
       { result } = await run({
@@ -1967,11 +1967,42 @@ function settings() {
     };
 }
 
-async function readFile(file) {
+const unresolvedFiles=[]
+function readDocumentBytes(info){
+  try{return {...info,...decode(info.bytes)}}
+  catch(err){
+    if(unresolvedFiles.reduce((n,x)=>n+x.bytes.length,0)+info.bytes.length>67108864||unresolvedFiles.length>=20)throw err
+    unresolvedFiles.push(info)
+    if(unresolvedFiles.length===1)showEncodingChoice()
+    return null
+  }
+}
+function showEncodingChoice(){
+ const item=unresolvedFiles[0]
+ if(!item)return
+ if($("modal").open){$("modal").addEventListener("close",showEncodingChoice,{once:true});return}
+ modal("파일 인코딩 선택",'<div class="inside">'+note(esc(item.name)+" · 자동으로 읽을 수 없습니다. 미리보기를 확인한 뒤 선택하세요.")+field("인코딩",select("decodeChoice",encodings,"ANSI (1252)"))+'<pre class="output" id="decodePreview"></pre>'+action("decodeChosen","이 형식으로 열기")+btn("hide","건너뛰기")+'</div>')
+ $("decodeChoice").onchange=()=>{
+  for(let n=0;n<4;n++){
+   try{
+    $("decodePreview").textContent=decode(item.bytes.subarray(0,1200+n),$("decodeChoice").value).text.slice(0,250)
+    break
+   }catch(e){$("decodePreview").textContent=e.message}
+  }
+ }
+ $("decodeChoice").onchange()
+ $("modal").addEventListener("close",()=>{
+  unresolvedFiles.shift()
+  if(!item.accepted&&item.token)native?.postMessage({op:"releaseDocument",token:item.token})
+  if(unresolvedFiles.length)showEncodingChoice()
+ },{once:true})
+}
+async function readFile(file,interactive=false) {
   if (file.size > 33554432) throw Error(file.name + " · 32 MiB 한도 초과");
   const bytes = file.ref
     ? await refData(file.ref)
     : new Uint8Array(await file.arrayBuffer());
+  if(interactive)return readDocumentBytes({name:file.name,bytes,file})
   const { text, ...fmt } = decode(bytes);
   return { name: file.name, text, bytes, file, ...fmt };
 }
@@ -1997,7 +2028,8 @@ async function opened(files) {
       break;
     }
     try {
-      last = addFile(await readFile(file));
+      const entry=await readFile(file,true)
+      if(entry)last=addFile(entry)
     } catch (e) {
       errs.push(file.name + " · " + e.message);
     }
@@ -2169,16 +2201,8 @@ window.quireReceive = (p) => {
     }
     if (p.op === "open") {
       const bytes = un64(p.data);
-      switchTo(
-        addFile({
-          name: p.name,
-          path: p.path,
-          modified: p.modified,
-          bytes,
-          token: p.token,
-          ...decode(bytes),
-        }),
-      );
+      const entry=readDocumentBytes({name:p.name,path:p.path,modified:p.modified,bytes,token:p.token})
+      if(entry)switchTo(addFile(entry))
     }
     if (p.op === "largeSaved") {
       const a = saves.get(p.id);
@@ -4238,7 +4262,16 @@ async function go(cmd) {
       case "deleteText": {
         const s = selectedText();
         if (!s) {
-          if (k === "deleteText") deleteCharForward(v());
+          if (k === "deleteText"){
+            const before=ops.length
+            if(deleteCharForward(v())&&record&&ops.length===before+1){
+              // NPP 8.9.9.1 records both the menu Delete and its editor delete.
+              // Keep keyboard Delete separate. Display the exact replay action before running.
+              ops[before]={kind:"menuDelete"}
+              macroPane()
+              toast("원본 호환 · 선택 없는 메뉴 삭제는 재생할 때 두 글자를 지웁니다.")
+            }
+          }
           else throw Error("먼저 텍스트를 선택하세요.");
           break;
         }
@@ -6024,6 +6057,11 @@ async function go(cmd) {
       case "format":
         formatPane();
         break;
+      case "decodeChosen":{
+        const item=unresolvedFiles[0],fmt=decode(item.bytes,$("decodeChoice").value)
+        const d=addFile({...item,...fmt})
+        item.accepted=true;hide();switchTo(d);break
+      }
       case "setformat":
       case "reread": {
         try {
