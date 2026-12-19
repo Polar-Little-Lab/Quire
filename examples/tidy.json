@@ -1,0 +1,22 @@
+{
+  "format": 1,
+  "id": "quire.tidy",
+  "name": "로그 정리",
+  "author": "Quire",
+  "version": "1.0.0",
+  "steps": [
+    {
+      "kind": "trim"
+    },
+    {
+      "kind": "rx",
+      "find": "^[\\t ]*\\n",
+      "replace": "",
+      "rx": true,
+      "exact": true
+    },
+    {
+      "kind": "unique"
+    }
+  ]
+}

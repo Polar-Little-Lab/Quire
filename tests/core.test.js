@@ -135,3 +135,12 @@ test("replay", () =>
     ).text,
     "XaXb",
   ));
+
+import { validatePlugin, newer, sample } from "../src/plugins.js";
+test("plugin checks", () => {
+  assert.deepEqual(validatePlugin(sample), sample);
+  assert.throws(() => validatePlugin({ ...sample, format: 2 }));
+  assert.throws(() => validatePlugin({ ...sample, steps: [{ kind: "exec" }] }));
+  assert.equal(newer("1.10.0", "1.9.9"), true);
+  assert.equal(newer("1.9.0", "1.9.1"), false);
+});

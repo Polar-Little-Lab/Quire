@@ -1,3 +1,4 @@
+import UniformTypeIdentifiers
 import Cocoa
 import WebKit
 import CryptoKit
@@ -200,6 +201,9 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMess
         let view = add("보기")
         item(view,"모든 명령","p","more",[.command,.shift]);item(view,"문서 목록","","side")
         item(view,"화면 분할","","split");item(view,"문서 맵","","map")
+        let tools=add("도구")
+        item(tools,"함수 목록","","outline");item(tools,"확장 관리","","plugins")
+        item(tools,"Mac 도구 및 실행","","external");item(f,"인쇄…","p","printText")
         let help=add("도움말")
         item(help,"가이드 및 FAQ","","help");item(help,"연습용 파일 열기","","demo")
         NSApp.mainMenu=bar
@@ -285,12 +289,102 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMess
             } catch { DispatchQueue.main.async { [self] in saving=false;send(["op":"cancel","id":id,"error":error.localizedDescription]) } }
         }
     }
+    private var runningTool:Process?
+    private var previousFrame:NSRect?
+    private func nativeTool(_ op:String,_ p:[String:Any]) {
+        let token=p["token"] as? String ?? ""
+        let url=files[token]?.url ?? largeFiles[token]
+        func fail(_ text:String) {send(["op":"toolError","error":text])}
+        switch op {
+        case "pluginFolder":
+            do {
+                let folder=try FileManager.default.url(for:.applicationSupportDirectory,in:.userDomainMask,appropriateFor:nil,create:true).appendingPathComponent("Quire/Extensions",isDirectory:true)
+                try FileManager.default.createDirectory(at:folder,withIntermediateDirectories:true)
+                NSWorkspace.shared.open(folder)
+            } catch {fail(error.localizedDescription)}
+        case "topmost":window.level = window.level == .floating ? .normal : .floating
+        case "mini":
+            if let frame=previousFrame {window.setFrame(frame,display:true);previousFrame=nil}
+            else {previousFrame=window.frame;window.setContentSize(NSSize(width:780,height:540))}
+        case "printText":
+            guard let body=p["text"] as? String else {return}
+            let info=NSPrintInfo.shared.copy() as! NSPrintInfo
+            info.horizontalPagination = .fit
+            info.verticalPagination = .automatic
+            let text=NSTextView(frame:NSRect(x:0,y:0,width:max(180,info.paperSize.width-info.leftMargin-info.rightMargin),height:500))
+            text.font=NSFont.monospacedSystemFont(ofSize:11,weight:.regular)
+            text.string=body
+            text.isVerticallyResizable=true
+            text.sizeToFit()
+            NSPrintOperation(view:text,printInfo:info).run()
+        case "revealFile","openWith":
+            guard let file=url else {fail("Mac에서 연 파일을 먼저 선택하세요.");return}
+            if op=="revealFile" {NSWorkspace.shared.activateFileViewerSelecting([file]);return}
+            let picker=NSOpenPanel()
+            picker.directoryURL=URL(fileURLWithPath:"/Applications")
+            picker.allowedContentTypes=[.applicationBundle]
+            guard picker.runModal() == .OK,let app=picker.url else {return}
+            NSWorkspace.shared.open([file],withApplicationAt:app,configuration:NSWorkspace.OpenConfiguration()){_,error in
+                if let error=error {DispatchQueue.main.async {fail(error.localizedDescription)}}
+            }
+        case "stopTool":
+            if let tool=runningTool,tool.isRunning {tool.terminate()}
+        case "runTool":
+            guard runningTool==nil else {fail("실행 중인 작업을 먼저 종료하세요.");return}
+            guard let args=p["args"] as? [String],args.count<=256,let line=p["line"] as? Int else {fail("인수 형식을 확인하세요.");return}
+            if args.contains(where:{$0.contains("{file}")}) && url==nil {fail("파일을 먼저 저장하세요.");return}
+            let panel=NSOpenPanel();panel.title="실행 파일 선택";panel.directoryURL=URL(fileURLWithPath:"/usr/bin")
+            guard panel.runModal() == .OK,let exe=panel.url else {return}
+            guard FileManager.default.isExecutableFile(atPath:exe.path) else {fail("실행 가능한 파일을 선택하세요.");return}
+            var dir=url?.deletingLastPathComponent() ?? FileManager.default.homeDirectoryForCurrentUser
+            if p["folder"] as? Bool == true {
+                let pick=NSOpenPanel();pick.canChooseFiles=false;pick.canChooseDirectories=true;pick.directoryURL=dir
+                guard pick.runModal() == .OK,let chosen=pick.url else {return}
+                dir=chosen
+            }
+            let actual=args.map{$0.replacingOccurrences(of:"{line}",with:String(line)).replacingOccurrences(of:"{file}",with:url?.path ?? "")}
+            let summary=actual.enumerated().map{"\($0.offset+1)  \(String(reflecting:$0.element))"}.joined(separator:"\n")
+            guard summary.count<=4000,confirm("프로그램을 실행할까요?\n\(exe.path)\n작업 폴더  \(dir.path)\n\(summary)") else {return}
+            let proc=Process(),pipe=Pipe()
+            proc.executableURL=exe;proc.arguments=actual;proc.currentDirectoryURL=dir
+            proc.standardInput=FileHandle.nullDevice;proc.standardOutput=pipe;proc.standardError=pipe
+            do {try proc.run()} catch {fail(error.localizedDescription);return}
+            runningTool=proc
+            send(["op":"toolResult","output":"실행 중…"])
+            DispatchQueue.global(qos:.userInitiated).async { [self] in
+                var output=Data(),truncated=false
+                while true {
+                    let chunk=pipe.fileHandleForReading.availableData
+                    if chunk.isEmpty {break}
+                    let room=1048576-output.count
+                    output.append(chunk.prefix(room))
+                    if chunk.count>room {truncated=true}
+                }
+                proc.waitUntilExit()
+                let message="종료 코드 \(proc.terminationStatus)\n"+String(decoding:output,as:UTF8.self)+(truncated ? "\n출력 1 MiB 초과 생략" : "")
+                DispatchQueue.main.async { [self] in runningTool=nil;send(["op":"toolResult","output":message]) }
+            }
+        default:break
+        }
+    }
+    func applicationDockMenu(_ sender:NSApplication)->NSMenu? {
+        let menu=NSMenu()
+        for (name,op) in [("새 문서","new"),("열기…","open"),("탭 관리","tabOptions")] {
+            let item=menu.addItem(withTitle:name,action:#selector(action(_:)),keyEquivalent:"")
+            item.representedObject=op;item.target=self
+        }
+        return menu
+    }
+
     func userContentController(_ userContentController:WKUserContentController,didReceive message:WKScriptMessage) {
         guard message.frameInfo.isMainFrame,let p=message.body as? [String:Any],let op=p["op"] as? String else {return}
         switch op {
         case "open":
             let panel=NSOpenPanel();panel.allowsMultipleSelection=true
             if panel.runModal() == .OK {panel.urls.forEach(openURL)}
+        case "pluginFolder","runTool","stopTool","openWith","revealFile","topmost","mini","printText":
+            guard message.webView===web else {return}
+            nativeTool(op,p)
         case "save":save(p)
         case "showBackups":
             if let dir=try? backupDirectory() {NSWorkspace.shared.open(dir)}

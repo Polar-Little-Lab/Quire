@@ -1,3 +1,4 @@
+import { validatePlugin, newer, sample as samplePlugin } from "./plugins.js";
 import { extra, extensions, customLanguage, outline } from "./languages.js";
 import {
   autocompletion,
@@ -437,6 +438,7 @@ function config(d) {
     EditorView.editable.of(
       d !== watching && (!d.page || (!!d.page.edit && !d.page.busy)),
     ),
+    EditorView.contentAttributes.of({ dir: d.rtl ? "rtl" : "ltr" }),
     EditorView.editorAttributes.of({
       class: pref.theme === 1 && d.lang === "일반 텍스트" ? "serif" : "",
     }),
@@ -1844,6 +1846,12 @@ window.quireReceive = (p) => {
     waiting.push(p);
     return;
   }
+  if (p.op === "toolResult") {
+    toolOutput = p.output;
+    if ($("toolOutput")) $("toolOutput").textContent = toolOutput;
+    else toast("Mac 도구에서 출력을 확인하세요.");
+    return;
+  }
   if (p.op === "range") {
     ranges.get(p.id)?.(p);
     return;
@@ -2481,6 +2489,145 @@ for (const type of ["copy", "cut"])
     true,
   );
 
+let installed = [],
+  pluginResult,
+  toolOutput = "",
+  toolArgs = "",
+  toolFolder = false;
+for (const p of get("extensions", [])) {
+  try {
+    installed.push({ ...validatePlugin(p), disabled: p.disabled === true });
+  } catch {}
+}
+const savePlugins = () => set("extensions", installed);
+function pluginPane() {
+  show(
+    "plugins",
+    "확장 관리",
+    note(
+      "JSON 형식의 텍스트 변환만 지원합니다. 확장은 네트워크·파일·명령 실행 권한이 없습니다. 실행 전 변경 내용을 확인하세요.",
+    ) +
+      btn("installPlugin", "파일에서 설치 · 업데이트", "open") +
+      btn("examplePlugin", "예제 설치 · 로그 정리", "code") +
+      (native ? btn("pluginFolder", "확장 폴더 열기", "open") : "") +
+      btn(
+        "safeStart",
+        get("noPlugins", false) ? "확장 사용 재개" : "모든 확장 끄기",
+        "settings",
+      ) +
+      '<input hidden id="pluginFile" type="file" accept=".json"><hr>' +
+      installed
+        .map(
+          (x, i) =>
+            "<h4>" +
+            esc(x.name) +
+            " · " +
+            esc(x.version) +
+            "</h4>" +
+            note(esc(x.author) + " · " + x.steps.length + "단계") +
+            (!x.disabled && !get("noPlugins", false)
+              ? btn("runPlugin:" + i, "변경 미리보기", "play")
+              : "") +
+            '<div class="row">' +
+            btn("togglePlugin:" + i, x.disabled ? "활성화" : "비활성화") +
+            btn("deletePlugin:" + i, "삭제", "del") +
+            "</div>",
+        )
+        .join(""),
+    "확장과 실행",
+  );
+  $("pluginFile").onchange = async (e) => {
+    try {
+      const f = e.target.files[0];
+      if (!f) return;
+      if (f.size > 131072) throw Error("128 KiB 이하 JSON을 선택하세요.");
+      installPlugin(JSON.parse(await f.text()));
+    } catch (e) {
+      error(e);
+    }
+  };
+}
+function installPlugin(raw) {
+  const item = validatePlugin(raw),
+    old = installed.find((x) => x.id === item.id);
+  if (old && (!newer(item.version, old.version) || item.author !== old.author))
+    throw Error("같은 작성자의 더 높은 버전을 선택하세요.");
+  if (
+    !confirm(
+      [
+        item.name + " · " + item.version,
+        "작성자 표기 (미검증) " + item.author,
+        "권한 · 현재 선택 또는 문서 사본 변환",
+        old ? "업데이트할까요?" : "설치할까요?",
+      ].join("\n"),
+    )
+  )
+    return;
+  installed = installed
+    .filter((x) => x.id !== item.id)
+    .concat({ ...item, disabled: old?.disabled || false });
+  savePlugins();
+  pluginPane();
+}
+async function previewPlugin(item) {
+  if (!item || item.disabled || get("noPlugins", false))
+    throw Error("비활성 확장입니다.");
+  const d = current,
+    rev = d.rev,
+    m = d.state.selection.main,
+    from = m.empty ? 0 : m.from,
+    to = m.empty ? doc().length : m.to,
+    text = d.state.sliceDoc(from, to);
+  if (text.length > 2000000) throw Error("200만 자 이하로 선택하세요.");
+  const { result } = await run({ text, ops: item.steps });
+  if (current !== d || d.rev !== rev) throw Error("문서가 변경되었습니다.");
+  pluginResult = { d, rev, from, to, insert: result };
+  modal(
+    esc(item.name),
+    '<div class="inside">' +
+      note(
+        "앞 2,000자 미리보기 · " + text.length + "자 → " + result.length + "자",
+      ) +
+      '<h4>변경 전</h4><pre class="output">' +
+      esc(text.slice(0, 2000)) +
+      '</pre><h4>변경 후</h4><pre class="output">' +
+      esc(result.slice(0, 2000)) +
+      "</pre>" +
+      action("commitPlugin", "탭에 반영") +
+      "</div>",
+  );
+}
+function toolsPane() {
+  show(
+    "external",
+    "Mac 도구",
+    native
+      ? btn("revealFile", "Finder에서 보기", "open") +
+          btn("openWith", "다른 앱에서 열기", "open") +
+          btn("topmost", "항상 위 전환", "panel") +
+          btn("mini", "작은 창 전환", "panel") +
+          btn("printText", "선택 또는 본문 인쇄", "file") +
+          "<hr><h4>프로그램 실행</h4>" +
+          note(
+            "인수는 한 줄에 하나씩 입력하세요. {file}은 저장된 파일 경로, {line}은 현재 행입니다. 저장하지 않은 수정은 전달되지 않습니다.",
+          ) +
+          field(
+            "인수",
+            '<textarea id="toolArgs" rows="4" placeholder="--version">' +
+              esc(toolArgs) +
+              "</textarea>",
+          ) +
+          check("toolFolder", "작업 폴더 직접 선택", toolFolder) +
+          btn("runTool", "실행 파일 선택 및 확인", "play") +
+          btn("stopTool", "중지", "stop") +
+          '<pre class="output" id="toolOutput">' +
+          esc(toolOutput) +
+          "</pre>"
+      : note("Finder와 외부 프로그램은 Mac 앱에서 사용할 수 있습니다."),
+    "확장과 실행",
+  );
+}
+
 function settingsMenu() {
   const list = [
     ["new", "새 문서", "⌘N"],
@@ -2509,6 +2656,9 @@ function settingsMenu() {
     ["tree", "폴더 열기"],
     ["recovery", "세션과 복구"],
     ["compare", "파일 비교"],
+    ["plugins", "확장 관리"],
+    ["external", "Mac 도구 및 실행"],
+    ["direction", "쓰기 방향 전환"],
     ["extras", "편집 도구"],
     ["transforms", "문자 변환과 행 정렬"],
     ["settings", "설정", "⌘,"],
@@ -3070,6 +3220,87 @@ async function go(cmd) {
       case "goto":
         gotoLine(+prompt("이동할 행 번호"));
         break;
+      case "plugins":
+        pluginPane();
+        break;
+      case "examplePlugin":
+        installPlugin(samplePlugin);
+        break;
+      case "installPlugin":
+        $("pluginFile").click();
+        break;
+      case "safeStart":
+        set("noPlugins", !get("noPlugins", false));
+        pluginPane();
+        break;
+      case "togglePlugin":
+        installed[arg].disabled = !installed[arg].disabled;
+        savePlugins();
+        pluginPane();
+        break;
+      case "deletePlugin":
+        if (confirm("확장을 삭제할까요?")) {
+          installed.splice(+arg, 1);
+          savePlugins();
+          pluginPane();
+        }
+        break;
+      case "runPlugin":
+        await previewPlugin(installed[arg]);
+        break;
+      case "commitPlugin": {
+        const x = pluginResult;
+        if (!x || current !== x.d || x.rev !== current.rev)
+          throw Error("문서가 변경되었습니다. 다시 실행하세요.");
+        change({ from: x.from, to: x.to, insert: x.insert });
+        pluginResult = null;
+        hide();
+        break;
+      }
+      case "external":
+        toolsPane();
+        break;
+      case "direction":
+        current.rtl = !current.rtl;
+        mount();
+        break;
+      case "runTool": {
+        toolArgs = $("toolArgs").value;
+        toolFolder = $("toolFolder").checked;
+        if (current.dirty && toolArgs.includes("{file}"))
+          throw Error("먼저 파일을 저장하세요.");
+        native.postMessage({
+          op: k,
+          args: toolArgs ? toolArgs.split("\n") : [],
+          folder: toolFolder,
+          token: current.token || current.page?.token,
+          line: doc().lineAt(current.state.selection.main.head).number,
+        });
+        break;
+      }
+      case "printText": {
+        const m = current.state.selection.main;
+        native.postMessage({
+          op: k,
+          text: m.empty
+            ? doc().toString()
+            : current.state.sliceDoc(m.from, m.to),
+        });
+        break;
+      }
+      case "openWith":
+      case "revealFile":
+      case "stopTool":
+      case "topmost":
+      case "mini":
+      case "pluginFolder":
+        if (k === "openWith" && current.dirty) throw Error("먼저 저장하세요.");
+        native.postMessage({
+          op: k,
+          token: current.token || current.page?.token,
+        });
+        break;
+
       case "complete":
         v().focus();
         startCompletion(v());
@@ -3356,7 +3587,7 @@ async function go(cmd) {
             btn("compact", "JSON 압축", "json") +
             btn("xml", "XML 들여쓰기", "code") +
             note(
-              "선택 영역이 없으면 전체 문서에 적용합니다. 외부 명령은 실행하지 않습니다.",
+              "선택 영역이 없으면 전체 문서에 적용합니다. Mac 도구에서 별도로 프로그램을 실행할 수 있습니다.",
             ),
           "도구와 FAQ",
         );
