@@ -92,3 +92,64 @@ jobs:
           name: Quire-notarized
           path: Quire-notarized.zip
           if-no-files-found: error
+  parity:
+    runs-on: windows-2022
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Fetch official portable reference
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          $rel = gh api repos/notepad-plus-plus/notepad-plus-plus/releases/tags/v8.9.9.1 | ConvertFrom-Json
+          $asset = $rel.assets | Where-Object { $_.name -eq 'npp.8.9.9.1.portable.x64.zip' }
+          if (!$asset) { throw "Portable release missing" }
+          Invoke-WebRequest $asset.browser_download_url -OutFile ref.zip
+          if ($asset.digest -and ("sha256:"+(Get-FileHash ref.zip).Hash) -ne $asset.digest) { throw "Digest mismatch" }
+          Expand-Archive ref.zip npp
+          $sig = Get-AuthenticodeSignature npp/notepad++.exe
+          Write-Output $sig.Status
+          if (!$asset.digest -and $sig.Status -ne "Valid") { throw "Unverified reference" }
+          node tests/parity.mjs
+      - run: python tests/windows.py
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Notepad-plus-plus-comparison
+          path: comparison.json
+          if-no-files-found: warn
+  publish:
+    needs: [build, notarize, parity]
+    if: startsWith(github.ref, 'refs/tags/v') && github.event_name == 'push'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify stable release version
+        run: |
+          [[ "$GITHUB_REF_NAME" =~ ^v[1-9][0-9]*\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
+          test "v$(node -p 'require("./package.json").version')" = "$GITHUB_REF_NAME"
+          test "v$(python -c 'import plistlib;print(plistlib.load(open("mac/Info.plist","rb"))["CFBundleShortVersionString"])')" = "$GITHUB_REF_NAME"
+      - uses: actions/download-artifact@v4
+        with:
+          name: Quire-notarized
+      - name: Publish signed app and checksum
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          file="Quire-$GITHUB_REF_NAME-macOS.zip"
+          mv Quire-notarized.zip "$file"
+          unzip -tq "$file"
+          sha256sum "$file" > SHA256SUMS.txt
+          gh release create "$GITHUB_REF_NAME" "$file" SHA256SUMS.txt --verify-tag --title "Quire $GITHUB_REF_NAME" --generate-notes

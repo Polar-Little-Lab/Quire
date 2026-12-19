@@ -1,0 +1,52 @@
+"""Black-box comparison of saved text. No editor state or process memory access."""
+import ctypes as c, ctypes.wintypes as w, subprocess, time, pathlib, json, sys
+from pathlib import Path
+user=c.WinDLL("user32")
+user.SendMessageTimeoutW.argtypes=[w.HWND,w.UINT,w.WPARAM,w.LPARAM,w.UINT,w.UINT,c.POINTER(c.c_size_t)]
+user.GetWindowTextW.argtypes=[w.HWND,w.LPWSTR,c.c_int]
+user.GetWindowThreadProcessId.argtypes=[w.HWND,c.POINTER(w.DWORD)]
+cb=c.WINFUNCTYPE(w.BOOL,w.HWND,w.LPARAM)
+def window(proc,filename):
+ for _ in range(160):
+  found=[]
+  @cb
+  def visit(h,_):
+   pid=w.DWORD()
+   user.GetWindowThreadProcessId(h,c.byref(pid))
+   if pid.value==proc.pid:
+    title=c.create_unicode_buffer(1024)
+    user.GetWindowTextW(h,title,len(title))
+    if filename in title.value and "Notepad++" in title.value:found.append(h)
+   return True
+  user.EnumWindows(visit,0)
+  if found:return found[0]
+  time.sleep(.1)
+ raise RuntimeError("Notepad++ document window not found")
+def cmd(h,n):
+ res=c.c_size_t()
+ if not user.SendMessageTimeoutW(h,273,n,0,2,4000,c.byref(res)):raise TimeoutError(n)
+ids=json.loads(Path('tests/menu.json').read_text())
+cases=json.loads(Path('cases.json').read_text())
+folder=Path("fixtures");folder.mkdir(exist_ok=True)
+for i,row in enumerate(cases):
+ file=(folder/f"t{i}.txt").resolve()
+ file.write_bytes(row["sample"].encode())
+ proc=subprocess.Popen([str(Path("npp/notepad++.exe").resolve()),"-multiInst","-nosession","-noPlugin","-noUpdate",str(file)])
+ try:
+  h=window(proc,file.name)
+  cmd(h,42007)
+  cmd(h,ids[row["id"]])
+  cmd(h,41006)
+  text=file.read_text(encoding="utf-8-sig")
+  row.update(npp=text,match=text==row["quire"])
+  print(row['id'],repr(text),repr(row["quire"]),row['match'],flush=True)
+ except Exception as error:
+  row.update(error=str(error),match=False)
+  print(row["id"],repr(error),flush=True)
+ finally:
+  if proc.poll() is None:proc.terminate()
+  proc.wait(timeout=10)
+ Path("comparison.json").write_text(json.dumps(cases,ensure_ascii=False,indent=2),encoding="utf-8")
+bad=[x['id'] for x in cases if not x.get('match')]
+print(f"matched {len(cases)-len(bad)}/{len(cases)}")
+if bad:sys.exit(1)
