@@ -119,6 +119,17 @@ private func pollLog(_ url:URL,_ old:TailState) throws -> (Data,TailState)? {
     let state=TailState(inode:inode,size:offset+bytes.count,end:Data((old.end+bytes).suffix(256)),date:date)
     return (bytes,state)
 }
+
+private func commitReplacement(_ file:URL,_ before:Data,_ after:Data,_ folder:URL?=nil) throws {
+    let fm=FileManager.default
+    guard after.count<=33554432, file.resolvingSymlinksInPath().standardizedFileURL==file.standardizedFileURL,
+          try readDocument(file)==before else {throw FileIssue.changed}
+    let attrs=try fm.attributesOfItem(atPath:file.path)
+    guard (attrs[.referenceCount] as? NSNumber)?.intValue==1, fm.isWritableFile(atPath:file.path) else {throw FileIssue.unreadable}
+    try backup(before,file,"버전별 보관",folder)
+    guard try readDocument(file)==before else {throw FileIssue.changed}
+    try after.write(to:file,options:.atomic)
+}
 final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMessageHandler, WKUIDelegate, WKNavigationDelegate {
     private var window: NSWindow!
     private var detached: NSWindow?
@@ -321,7 +332,9 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMess
             text.string=body
             text.isVerticallyResizable=true
             text.sizeToFit()
-            NSPrintOperation(view:text,printInfo:info).run()
+            let job=NSPrintOperation(view:text,printInfo:info)
+            job.showsPrintPanel = p["direct"] as? Bool != true
+            job.run()
         case "revealFile","openWith":
             guard let file=url else {fail("Mac에서 연 파일을 먼저 선택하세요.");return}
             if op=="revealFile" {NSWorkspace.shared.activateFileViewerSelecting([file]);return}
@@ -391,6 +404,28 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMess
         func copy(_ text:String){paste.clearContents();paste.setString(text,forType:.string)}
         do {
             switch op {
+            case "replaceWorkspace":
+                guard let rows=p["rows"] as? [[String:String]], !rows.isEmpty, rows.count<=100,!saving else {throw FileIssue.unreadable}
+                var writes=[(URL,Data,Data)](),seen=Set<URL>()
+                let opened=Set(files.values.map{$0.url.standardizedFileURL})
+                for row in rows {
+                    guard let id=row["ref"],let file=workspaceFiles[id],!opened.contains(file.standardizedFileURL),seen.insert(file.standardizedFileURL).inserted,
+                          let before=Data(base64Encoded:row["before"] ?? ""),let after=Data(base64Encoded:row["after"] ?? "") else {throw FileIssue.changed}
+                    writes.append((file,before,after))
+                }
+                guard confirm("아래 파일의 원본을 백업한 뒤 교체할까요?\n"+writes.map{$0.0.path}.joined(separator:"\n")) else {return}
+                saving=true
+                let work=writes
+                io.async { [self] in
+                    var results=[[String:String]]()
+                    for (url,before,after) in work {
+                        do {try commitReplacement(url,before,after)
+                            results.append(["name":url.path,"status":"저장 완료"])
+                        }catch{results.append(["name":url.path,"status":"건너뜀 · "+error.localizedDescription])}
+                    }
+                    let report=results
+                    DispatchQueue.main.async { [self] in saving=false;send(["op":"workspaceReport","items":report]) }
+                }
             case "textCopy":if let s=p["text"] as? String {copy(s)}
             case "readClip":
                 let mode=p["mode"] as? String ?? "text"
@@ -441,7 +476,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMess
                             for case let item as URL in entries {
                                 guard let props=try? item.resourceValues(forKeys:[.isRegularFileKey,.isSymbolicLinkKey,.fileSizeKey]),props.isRegularFile==true,props.isSymbolicLink != true else {continue}
                                 let key=UUID().uuidString;refs[key]=item
-                                rows.append(["ref":key,"name":item.lastPathComponent,"size":props.fileSize ?? 0,"webkitRelativePath":String(item.path.dropFirst(dir.path.count+1))])
+                                rows.append(["ref":key,"path":item.path,"name":item.lastPathComponent,"size":props.fileSize ?? 0,"webkitRelativePath":String(item.path.dropFirst(dir.path.count+1))])
                                 if rows.count>=3000 {break}
                             }
                         }
@@ -500,7 +535,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMess
         case "pluginFolder","runTool","stopTool","openWith","revealFile","topmost","mini","printText":
             guard message.webView===web else {return}
             nativeTool(op,p)
-        case "workspace","refOpen","refRead","textCopy","readClip","writeBinary","udlFolder","quit","allPaths","filePath","parentPath","selectedOpen","selectedShow","web","renameFile","trashFile","viewer","terminal","powershell","firefox","chrome","edge","safari","saveConfig":
+        case "replaceWorkspace","workspace","refOpen","refRead","textCopy","readClip","writeBinary","udlFolder","quit","allPaths","filePath","parentPath","selectedOpen","selectedShow","web","renameFile","trashFile","viewer","terminal","powershell","firefox","chrome","edge","safari","saveConfig":
             guard message.webView===web else {return}
             special(op,p)
         case "reload":

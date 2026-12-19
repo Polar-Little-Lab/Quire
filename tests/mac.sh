@@ -32,6 +32,12 @@ private func runChecks() throws {
     let copies=try fm.contentsOfDirectory(at:backups,includingPropertiesForKeys:nil)
     precondition(copies.count==3)
     for item in copies {let content=try Data(contentsOf:item);precondition(content==original)}
+    let fixture=dir.resolvingSymlinksInPath().appendingPathComponent("batch.txt")
+    try original.write(to:fixture)
+    try commitReplacement(fixture,original,extra,backups)
+    do {try commitReplacement(fixture,original,original,backups);fatalError("stale overwrite")}catch FileIssue.changed {}
+    let committed=try Data(contentsOf:fixture)
+    precondition(committed==extra)
     let raw=Data(repeating:65,count:34*1024*1024)
     try raw.write(to:log)
     let changed=Data("한글".utf8)
