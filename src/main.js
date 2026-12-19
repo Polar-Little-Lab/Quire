@@ -1,3 +1,5 @@
+import { cmds, algorithms, checksum, occurrences } from "./commands.js";
+import { highlightWhitespace } from "@codemirror/view";
 import { validatePlugin, newer, sample as samplePlugin } from "./plugins.js";
 import { extra, extensions, customLanguage, outline } from "./languages.js";
 import {
@@ -415,6 +417,8 @@ function config(d) {
   return [
     pref.nums ? lineNumbers() : [],
     bookmarks,
+    paintField,
+    pref.spaces ? highlightWhitespace() : [],
     foldGutter(),
     pref.active ? [highlightActiveLine(), highlightActiveLineGutter()] : [],
     pref.wrap ? EditorView.lineWrapping : [],
@@ -433,10 +437,10 @@ function config(d) {
           ]),
         ],
     EditorState.readOnly.of(
-      d === watching || (!!d.page && (!d.page.edit || d.page.busy)),
+      !!d.lock || d === watching || (!!d.page && (!d.page.edit || d.page.busy)),
     ),
     EditorView.editable.of(
-      d !== watching && (!d.page || (!!d.page.edit && !d.page.busy)),
+      !d.lock && d !== watching && (!d.page || (!!d.page.edit && !d.page.busy)),
     ),
     EditorView.contentAttributes.of({ dir: d.rtl ? "rtl" : "ltr" }),
     EditorView.editorAttributes.of({
@@ -858,6 +862,8 @@ function newDoc() {
 }
 function closeDoc(d, all = false) {
   if (!d) return;
+  if ([...saves.values()].some((x) => x.d === d))
+    throw Error("저장 중에는 탭을 닫을 수 없습니다.");
   const group = activeLeaf();
   if (
     !all &&
@@ -923,7 +929,7 @@ function syncText(d, text) {
 }
 function detach() {
   if (link) return window.opener?.focus();
-  if (current.page || current === watching)
+  if (current.lock || current.page || current === watching)
     throw Error("일반 문서에서 별도 창을 열 수 있습니다.");
   const d = current;
   if (floating?.d === d && !floating.win.closed) return floating.win.focus();
@@ -940,12 +946,12 @@ function detach() {
     write: (text) => {
       if (floating?.win === w) syncText(d, text);
     },
-    save: (as, enc, eol) => {
+    save: (as, enc, eol, copy) => {
       if (floating?.win !== w || !docs.includes(d)) return;
       d.enc = enc;
       d.eol = eol;
       switchTo(d);
-      go(as ? "saveas" : "save");
+      go(copy ? "saveCopy" : as ? "saveas" : "save");
     },
   };
   const t = w.document;
@@ -1063,7 +1069,7 @@ function drawMap(d) {
 function tabs() {
   schedule();
   const item = (d, active, side = false) =>
-    `<div draggable="true" data-doc="${d.id}" class="tab ${active ? "chosen" : ""}">${btn("tab:" + d.id, esc(d.name), d.pin ? "marks" : side ? "file" : "", "filename", d.name)}${d.dirty ? '<i class="dirty"></i>' : ""}${btn("close:" + d.id, "", "x", "tiny", "닫기")}</div>`;
+    `<div draggable="true" data-doc="${d.id}" class="tab ${d.color >= 0 && d.color < 5 ? "paint" + d.color : ""} ${active ? "chosen" : ""}">${btn("tab:" + d.id, esc(d.name) + (d.lock ? " · 읽기 전용" : ""), d.pin ? "marks" : side ? "file" : "", "filename", d.name)}${d.dirty ? '<i class="dirty"></i>' : ""}${btn("close:" + d.id, "", "x", "tiny", "닫기")}</div>`;
   views.forEach(({ d }, i) => {
     $("pane" + i).classList.toggle("focus", i === focus);
     $("tabs" + i).innerHTML =
@@ -1241,6 +1247,7 @@ const check = (id, name, on) =>
 const note = (t) => '<p class="note">' + t + "</p>";
 const action = (id, text) => btn(id, text, "", "primary");
 function change(changes) {
+  if (current.lock) throw Error("읽기 전용입니다.");
   if (current.page && (!current.page.edit || current.page.busy))
     throw Error("읽기 전용입니다.");
   if (current === watching) throw Error("먼저 모니터링을 중지하세요.");
@@ -1794,10 +1801,10 @@ function un64(s) {
   return Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
 }
 const saves = new Map();
-function save(as = false) {
+function save(as = false, copy = false) {
   if (link && current === linkedDoc)
-    return link.save(as, current.enc, current.eol);
-  if (current.page) return savePages(current, as);
+    return link.save(as, current.enc, current.eol, copy);
+  if (current.page) return savePages(current, as, copy);
   if (watching === current) throw Error("추적을 중지한 뒤 저장하세요.");
   let d = current,
     name = d.name;
@@ -1805,7 +1812,7 @@ function save(as = false) {
   if (native) {
     if (bytes.length > 33554432) throw Error("32 MiB 한도를 초과합니다.");
     const id = ++taskSerial;
-    saves.set(id, { d, bytes, rev: d.rev });
+    saves.set(id, { d, bytes, copy, rev: d.rev });
     native.postMessage({
       op: "save",
       backup: get("backup", "버전별 보관"),
@@ -1822,7 +1829,7 @@ function save(as = false) {
       name.replace(/^제목 없음 (\d+)$/, "메모-$1") +
         (name.includes(".") ? "" : ".txt"),
     );
-    if (!name) return;
+    if (!name) return false;
   }
   const url = URL.createObjectURL(
       new Blob([bytes], { type: "application/octet-stream" }),
@@ -1832,6 +1839,7 @@ function save(as = false) {
   a.download = name;
   a.click();
   setTimeout(() => URL.revokeObjectURL(url), 30000);
+  if (copy) return;
   d.name = name;
   d.bytes = bytes;
   d.dirty = false;
@@ -1839,6 +1847,24 @@ function save(as = false) {
   refreshFloat(d);
   tabs();
   toast("다운로드 요청됨 · 원본은 그대로 유지됩니다.");
+}
+function replaceDisk(d, f) {
+  if (!docs.includes(d) || d === watching || d.lock || d.page)
+    throw Error("다시 읽기를 중단했습니다.");
+  d.bytes = f.bytes;
+  d.enc = f.enc;
+  d.eol = f.eol;
+  d.dirty = false;
+  d.rev++;
+  d.changedDuringTail = false;
+  if (f.token) d.token = f.token;
+  if (f.file) d.file = f.file;
+  resetSearch();
+  init(d, f.text);
+  mount();
+  refreshFloat(d);
+  tabs();
+  toast("디스크에서 다시 읽었습니다.");
 }
 const waiting = [];
 window.quireReceive = (p) => {
@@ -1888,7 +1914,9 @@ window.quireReceive = (p) => {
       } else mount();
     }
     if (p.op === "tail" && p.token !== watching?.token) return;
+    if (p.error && p.op === "reload") throw Error(p.error);
     if (p.error) {
+      queueSave = [];
       const failed = saves.get(p.id);
       saves.delete(p.id);
       if (failed) {
@@ -1905,6 +1933,14 @@ window.quireReceive = (p) => {
       }
       throw Error(p.error);
     }
+    if (p.op === "reload") {
+      const d = byID(p.id);
+      if (!d || d.rev !== p.rev || p.previous !== d.token)
+        throw Error("편집 중인 문서를 유지합니다.");
+      const bytes = un64(p.data);
+      replaceDisk(d, { bytes, token: p.token, ...decode(bytes) });
+      return;
+    }
     if (p.op === "open") {
       const bytes = un64(p.data);
       switchTo(
@@ -1914,14 +1950,21 @@ window.quireReceive = (p) => {
     if (p.op === "largeSaved") {
       const a = saves.get(p.id);
       saves.delete(p.id);
-      if (a && a.d.rev === a.rev) a.d.dirty = false;
+      if (a && !a.copy && a.d.rev === a.rev) a.d.dirty = false;
       tabs();
+      if (queueSave.length) queueMicrotask(saveFollowing);
       toast(p.overwrite ? "원본을 저장했습니다." : "전체 사본을 저장했습니다.");
       return;
     }
     if (p.op === "saved") {
       const a = saves.get(p.id);
       if (a) {
+        if (a.copy) {
+          saves.delete(p.id);
+          toast("사본을 저장했습니다.");
+          return;
+        }
+        if (queueSave.length) queueMicrotask(saveFollowing);
         a.d.name = p.name;
         a.d.token = p.token;
         a.d.changedDuringTail = false;
@@ -1934,7 +1977,10 @@ window.quireReceive = (p) => {
         toast("저장했습니다.");
       }
     }
-    if (p.op === "cancel") saves.delete(p.id);
+    if (p.op === "cancel") {
+      queueSave = [];
+      saves.delete(p.id);
+    }
     if (p.op === "action" && !$("modal").open) go(p.action);
     if (p.op === "tail" && watching?.token === p.token)
       updateTail(watching, un64(p.data));
@@ -2096,7 +2142,11 @@ function applyBatch() {
   if (
     a.some(
       (p) =>
-        p.d && (!docs.includes(p.d) || p.d.rev !== p.rev || p.d === watching),
+        p.d &&
+        (!docs.includes(p.d) ||
+          p.d.rev !== p.rev ||
+          p.d.lock ||
+          p.d === watching),
     )
   )
     throw Error("변경됐거나 잠긴 문서가 있습니다. 다시 검색하세요.");
@@ -2129,7 +2179,8 @@ function applyBatch() {
 function rollback() {
   if (
     batchUndo.some(
-      ({ d, rev }) => !docs.includes(d) || rev !== d.rev || d === watching,
+      ({ d, rev }) =>
+        !docs.includes(d) || rev !== d.rev || d.lock || d === watching,
     )
   )
     throw Error("이후 편집된 문서가 있어 일괄 취소할 수 없습니다.");
@@ -2252,7 +2303,14 @@ function choosePair(compare) {
   );
 }
 function compareWith(d) {
-  if (d === watching || d.page || current === watching || current.page)
+  if (
+    current.lock ||
+    d.lock ||
+    d === watching ||
+    d.page ||
+    current === watching ||
+    current.page
+  )
     throw Error("일반 문서 두 개를 열어 병합하세요.");
   const a = current;
   if (a.state.doc.length + d.state.doc.length > 2000000)
@@ -2628,6 +2686,193 @@ function toolsPane() {
   );
 }
 
+const actions = {
+  reloadDisk: "디스크에서 다시 읽기",
+  multiSelect: "다중 선택 옵션",
+  colorMarks: "색상으로 표시",
+  checksum: "해시 계산",
+  docInfo: "문서 요약",
+  moreTabs: "탭 정리와 색상",
+  saveAll: "수정한 파일 모두 저장",
+  saveCopy: "사본 저장",
+  toggleLock: "읽기 전용 전환",
+  lockAll: "모든 탭 잠금",
+  unlockAll: "모든 탭 잠금 해제",
+  zoomIn: "확대",
+  zoomOut: "축소",
+  zoomReset: "기본 크기",
+  toggleSpaces: "공백과 탭 표시",
+  fullView: "전체 화면",
+  blankAbove: "위에 빈 행 삽입",
+  joinLines: "선택 행 합치기",
+  maskText: "선택 영역 가리기",
+  insertTime: "날짜와 시간 삽입",
+  copyNames: "모든 파일 이름 복사",
+  prevBookmark: "이전 북마크",
+  invertBookmarks: "북마크 반전",
+  keepBookmarks: "북마크 없는 행 삭제",
+};
+const colorNames = ["파랑", "보라", "주황", "분홍", "하늘"];
+const paint = StateEffect.define(),
+  paintField = StateField.define({
+    create: () => Decoration.none,
+    update(value, tr) {
+      value = value.map(tr.changes);
+      for (const e of tr.effects)
+        if (e.is(paint)) {
+          const { color, ranges } = e.value;
+          value = value.update({
+            filter: (_, __, v) => color !== -1 && v.spec.color !== color,
+            add: ranges.map((r) =>
+              Decoration.mark({ class: "paint" + color, color }).range(
+                r.from,
+                r.to,
+              ),
+            ),
+            sort: true,
+          });
+        }
+      return value;
+    },
+    provide: (f) => EditorView.decorations.from(f),
+  });
+function chooseOccurrences(op) {
+  const state = current.state,
+    s = state.selection,
+    r = s.main,
+    word = r.empty ? state.wordAt(r.head) : r;
+  if (!word) throw Error("먼저 검색할 단어를 선택하세요.");
+  if (op === "remove") {
+    if (s.ranges.length > 1)
+      v().dispatch({
+        selection: EditorSelection.create(s.ranges.filter((x) => x !== r)),
+      });
+    return;
+  }
+  const hits = occurrences(
+    doc().toString(),
+    state.sliceDoc(word.from, word.to),
+    $("multiCase").checked,
+    $("multiWord").checked,
+  );
+  const selected = s.ranges.filter((x) => !x.empty);
+  let next = hits;
+  if (op !== "all") {
+    const free = hits.filter(
+      (h) => !selected.some((x) => h.from < x.to && h.to > x.from),
+    );
+    const hit = r.empty ? word : free.find((x) => x.from >= r.to) || free[0];
+    if (!hit) return;
+    next = [...selected.filter((x) => op !== "skip" || x !== r), hit];
+  }
+  if (!next.length) throw Error("일치하는 항목이 없습니다.");
+  v().dispatch({
+    selection: EditorSelection.create(
+      next.map((x) => EditorSelection.range(x.from, x.to)),
+      next.length - 1,
+    ),
+    scrollIntoView: true,
+  });
+  v().focus();
+}
+function markColor(op) {
+  const state = current.state,
+    m = state.selection.main,
+    color = $("colorSlot").selectedIndex;
+  if (["prev", "next"].includes(op)) {
+    const positions = [];
+    state.field(paintField).between(0, doc().length, (from, to, d) => {
+      if (d.spec.color === color) positions.push({ from, to });
+    });
+    positions.sort((a, b) => a.from - b.from);
+    if (op === "prev") positions.reverse();
+    const h =
+      positions.find((x) =>
+        op === "prev" ? x.from < m.from : x.from > m.from,
+      ) || positions[0];
+    if (h)
+      v().dispatch({
+        selection: { anchor: h.from, head: h.to },
+        scrollIntoView: true,
+      });
+    return;
+  }
+  if (m.empty && (op === "all" || op === "one"))
+    throw Error("먼저 표시할 범위를 선택하세요.");
+  const ranges =
+    op === "all"
+      ? occurrences(doc().toString(), state.sliceDoc(m.from, m.to), true, false)
+      : op === "one"
+        ? [m]
+        : [];
+  v().dispatch({
+    effects: paint.of({ color: op === "clearAll" ? -1 : color, ranges }),
+  });
+}
+function handleTabs(op) {
+  const node = activeLeaf(),
+    ids = node.tabs
+      .slice()
+      .sort((a, b) => Number(!!byID(b).pin) - Number(!!byID(a).pin)),
+    i = ids.indexOf(current.id);
+  if (op.startsWith("color")) {
+    current.color = Number(op.slice(5));
+    tabs();
+    return;
+  }
+  if (["left", "right", "others", "unpinned", "clean", "all"].includes(op)) {
+    const group =
+      op === "left"
+        ? ids.slice(0, i).map(byID)
+        : op === "right"
+          ? ids.slice(i + 1).map(byID)
+          : [...docs];
+    for (const d of group)
+      if (
+        op === "all" ||
+        (!d.pin &&
+          (op === "unpinned" || d !== current) &&
+          (op !== "clean" || !d.dirty))
+      )
+        closeDoc(d, true);
+    return;
+  }
+  if (["forward", "back"].includes(op)) {
+    const j = i + (op === "forward" ? 1 : -1);
+    if (ids[j] != null && !!byID(ids[j]).pin === !!current.pin) {
+      [ids[i], ids[j]] = [ids[j], ids[i]];
+      node.tabs = ids;
+      tabs();
+    }
+    return;
+  }
+  const dest =
+    {
+      first: 0,
+      last: ids.length - 1,
+      next: (i + 1) % ids.length,
+      prev: (i + ids.length - 1) % ids.length,
+    }[op] ?? Number(op) - 1;
+  if (ids[dest] != null) switchTo(byID(ids[dest]));
+}
+let queueSave = [];
+function saveFollowing() {
+  const d = queueSave.shift();
+  if (!d) return;
+  if (!docs.includes(d) || !d.dirty) return saveFollowing();
+  switchTo(d);
+  try {
+    if (save() === false) {
+      queueSave = [];
+      return;
+    }
+    if (!native) saveFollowing();
+  } catch (e) {
+    queueSave = [];
+    error(e);
+  }
+}
+
 function settingsMenu() {
   const list = [
     ["new", "새 문서", "⌘N"],
@@ -2664,6 +2909,8 @@ function settingsMenu() {
     ["settings", "설정", "⌘,"],
     ["help", "가이드 · FAQ"],
     ["demo", "연습용 파일 열기"],
+    ...Object.entries(actions),
+    ...Object.entries(cmds).map(([id, [label]]) => [id, label]),
   ];
   modal(
     "모든 명령",
@@ -2716,6 +2963,18 @@ async function go(cmd) {
       ].includes(k)
     )
       throw Error("대용량 문서는 읽기 전용입니다.");
+    if (Object.hasOwn(cmds, k)) {
+      cmds[k][1](v());
+      v().focus();
+      return;
+    }
+    if (
+      current.lock &&
+      ["undo", "redo", "setformat", "reread", "tailmenu", "editPage"].includes(
+        k,
+      )
+    )
+      throw Error("읽기 전용입니다.");
     switch (k) {
       case "tabOptions":
         tabOptions();
@@ -3220,6 +3479,265 @@ async function go(cmd) {
       case "goto":
         gotoLine(+prompt("이동할 행 번호"));
         break;
+      case "reloadDisk": {
+        const d = current,
+          rev = d.rev;
+        if (d === watching || d.page || d.lock || saves.size)
+          throw Error("저장과 모니터링이 끝난 일반 문서에서 사용하세요.");
+        if (d.dirty && !confirm("저장되지 않은 수정을 버리고 다시 읽을까요?"))
+          break;
+        if (native && d.token)
+          native.postMessage({ op: "reload", token: d.token, id: d.id, rev });
+        else if (d.handle) {
+          const f = await readFile(await d.handle.getFile());
+          if (rev !== d.rev) throw Error("편집 중인 문서는 유지됩니다.");
+          replaceDisk(d, f);
+        } else
+          throw Error(
+            "Mac 앱에서 직접 연 파일을 선택하세요. 브라우저는 원본에 다시 접근할 수 없습니다.",
+          );
+        break;
+      }
+      case "saveCopy":
+        save(true, true);
+        break;
+      case "saveAll": {
+        if (saves.size || link)
+          throw Error("기본 창에서 저장이 끝난 뒤 다시 시도하세요.");
+        queueSave = docs.filter((x) => x.dirty && x !== watching);
+        if (
+          queueSave.length &&
+          confirm(queueSave.length + "개 탭을 차례로 저장할까요?")
+        )
+          saveFollowing();
+        else queueSave = [];
+        break;
+      }
+      case "multiSelect":
+        show(
+          k,
+          actions[k],
+          note(
+            "단어를 선택하고 원하는 범위를 고르세요. 선택한 뒤 입력하면 동시에 바뀝니다.",
+          ) +
+            check("multiCase", "대소문자 구분", true) +
+            check("multiWord", "단어 단위", false) +
+            btn("multi:all", "모두 선택") +
+            btn("multi:next", "다음 선택 추가") +
+            btn("multi:skip", "현재 건너뛰기") +
+            btn("multi:remove", "마지막 선택 해제"),
+          "열 편집",
+        );
+        break;
+      case "multi":
+        chooseOccurrences(arg);
+        break;
+      case "colorMarks":
+        show(
+          k,
+          actions[k],
+          select("colorSlot", colorNames, colorNames[0]) +
+            btn("paint:one", "선택 영역 표시") +
+            btn("paint:all", "같은 값 모두 표시") +
+            btn("paint:prev", "이전 표시") +
+            btn("paint:next", "다음 표시") +
+            btn("paint:clear", "이 색상 지우기") +
+            btn("paint:clearAll", "모든 색상 지우기"),
+        );
+        break;
+      case "paint":
+        markColor(arg);
+        break;
+      case "moreTabs":
+        show(
+          k,
+          actions[k],
+          Object.entries({
+            prev: "이전 탭",
+            next: "다음 탭",
+            first: "첫 탭",
+            last: "마지막 탭",
+            back: "앞으로 옮기기",
+            forward: "뒤로 옮기기",
+            left: "왼쪽 탭 닫기",
+            right: "오른쪽 탭 닫기",
+            others: "다른 탭 닫기",
+            clean: "변경 없는 다른 탭 닫기",
+            unpinned: "고정되지 않은 탭 닫기",
+            all: "모든 탭 닫기",
+          })
+            .map(([id, label]) => btn("tabAction:" + id, label))
+            .join("") +
+            "<h4>탭 색상</h4>" +
+            [...colorNames, "해제"]
+              .map((n, i) => btn("tabAction:color" + i, n, "", "paint" + i))
+              .join(""),
+        );
+        break;
+      case "tabAction":
+        handleTabs(arg);
+        break;
+      case "toggleLock":
+      case "lockAll":
+      case "unlockAll": {
+        if (floating?.win.closed) floating = null;
+        const list = k === "toggleLock" ? [current] : docs;
+        if (list.some((x) => x === floating?.d || x === linkedDoc))
+          throw Error("동기화 창을 먼저 닫아 주세요.");
+        for (const d of list)
+          d.lock = k === "toggleLock" ? !d.lock : k === "lockAll";
+        mount();
+        toast(current.lock ? "읽기 전용" : "편집 가능");
+        break;
+      }
+      case "zoomIn":
+      case "zoomOut":
+      case "zoomReset":
+        pref.size =
+          k === "zoomReset"
+            ? defaults(pref.theme).size
+            : Math.min(
+                40,
+                Math.max(9, Number(pref.size) + (k === "zoomIn" ? 1 : -1)),
+              );
+        look();
+        break;
+      case "toggleSpaces":
+        pref.spaces = !pref.spaces;
+        look();
+        break;
+      case "fullView":
+        if (native) native.postMessage({ op: "fullView" });
+        else if (document.fullscreenElement) await document.exitFullscreen();
+        else await document.documentElement.requestFullscreen();
+        break;
+      case "blankAbove":
+        change({
+          from: doc().lineAt(current.state.selection.main.head).from,
+          insert: "\n",
+        });
+        break;
+      case "joinLines": {
+        const s = current.state.selection.main,
+          from = doc().lineAt(s.from).from,
+          to = s.empty
+            ? doc().line(Math.min(doc().lines, doc().lineAt(s.to).number + 1))
+                .to
+            : doc().lineAt(Math.max(s.from, s.to - 1)).to;
+        change({
+          from,
+          to,
+          insert: current.state
+            .sliceDoc(from, to)
+            .replace(/[ \t]*\n[ \t]*/g, " "),
+        });
+        break;
+      }
+      case "insertTime":
+      case "maskText":
+        change(
+          current.state.selection.ranges.map(({ from, to }) => ({
+            from,
+            to,
+            insert:
+              k === "insertTime"
+                ? new Date().toLocaleString()
+                : current.state.sliceDoc(from, to).replace(/\S/gu, "█"),
+          })),
+        );
+        break;
+      case "copyNames":
+        await navigator.clipboard.writeText(docs.map((x) => x.name).join("\n"));
+        toast("파일 이름을 복사했습니다.");
+        break;
+      case "invertBookmarks":
+      case "keepBookmarks":
+      case "prevBookmark": {
+        const marksSet = new Set(current.state.field(marks)),
+          head = current.state.selection.main.head;
+        if (k === "prevBookmark") {
+          const positions = [...marksSet].sort((a, b) => b - a),
+            n =
+              positions.find((x) => x < doc().lineAt(head).from) ??
+              positions[0];
+          if (n != null) gotoLine(doc().lineAt(n).number);
+          break;
+        }
+        const arr = [];
+        for (let i = 1; i <= doc().lines; i++) {
+          const row = doc().line(i);
+          if (
+            k === "invertBookmarks"
+              ? !marksSet.has(row.from)
+              : marksSet.has(row.from)
+          )
+            arr.push(k === "invertBookmarks" ? row.from : row.text);
+        }
+        if (k === "invertBookmarks")
+          v().dispatch({ effects: markChange.of(arr) });
+        else if (arr.length)
+          change({ from: 0, to: doc().length, insert: arr.join("\n") });
+        break;
+      }
+      case "docInfo": {
+        const s = doc().toString();
+        show(
+          k,
+          actions[k],
+          note(esc(current.name)) +
+            "<h4>" +
+            doc().lines.toLocaleString() +
+            "행</h4>" +
+            note(
+              [...s].length.toLocaleString() +
+                "자 · UTF-8 " +
+                new TextEncoder().encode(s).byteLength.toLocaleString() +
+                "바이트",
+            ) +
+            note(
+              current.enc +
+                " · " +
+                current.eol +
+                (current.page ? " · 현재 구간" : ""),
+            ),
+        );
+        break;
+      }
+      case "checksum":
+        show(
+          k,
+          actions[k],
+          note(
+            "선택 또는 본문은 UTF-8로 계산합니다. 파일은 원본 바이트를 읽습니다. MD5와 SHA-1은 기존 체크섬 대조용입니다.",
+          ) +
+            select("algorithm", Object.keys(algorithms), "SHA-256") +
+            btn("digest", "선택 또는 본문 계산") +
+            btn("hashFile", "파일 선택") +
+            '<input type="file" hidden id="hashInput"><pre id="hashResult" class="output"></pre>' +
+            btn("hashCopy", "결과 복사"),
+        );
+        $("hashInput").onchange = () => go("digest:file");
+        break;
+      case "hashFile":
+        $("hashInput").click();
+        break;
+      case "digest": {
+        const m = current.state.selection.main,
+          source = arg
+            ? $("hashInput").files[0]
+            : m.empty
+              ? doc().toString()
+              : current.state.sliceDoc(m.from, m.to);
+        if (source != null) {
+          const output = $("hashResult");
+          output.textContent = await checksum(source, $("algorithm").value);
+        }
+        break;
+      }
+      case "hashCopy":
+        await navigator.clipboard.writeText($("hashResult").textContent);
+        break;
+
       case "plugins":
         pluginPane();
         break;
@@ -3660,6 +4178,16 @@ document.addEventListener(
       if (e.code === "KeyF" && e.altKey) op = "replace";
       if (e.code === "KeyC" && e.altKey) op = "col";
     }
+    if (mod && /^[1-9]$/.test(e.key) && !e.shiftKey && !e.altKey) {
+      e.preventDefault();
+      handleTabs(e.key);
+      return;
+    }
+    if (mod && key === "tab") {
+      e.preventDefault();
+      handleTabs(e.shiftKey ? "prev" : "next");
+      return;
+    }
     if (key === "f2") op = e.shiftKey ? "toggle" : "nextmark";
     if (mod && key === "enter" && e.shiftKey) op = "zoom";
     if (key === "f6" && views.length > 1) {
@@ -3668,6 +4196,8 @@ document.addEventListener(
       v().focus();
     }
     if (key === "f1") op = "help";
+    if (key === "escape" && document.querySelector(".cm-tooltip-autocomplete"))
+      return;
     if (key === "escape")
       op = drawer ? "dismiss" : searchOpen ? "endfind" : null;
     if (op) {
@@ -3945,6 +4475,9 @@ function recordDoc(d) {
     id: d.id,
     name: d.name,
     pin: !!d.pin,
+    color: d.color,
+    rtl: !!d.rtl,
+    lock: !!d.lock,
     text: d.state.doc.toString(),
     enc: d.enc,
     eol: d.eol,
@@ -4063,6 +4596,9 @@ function restore(snap) {
       const d = make(r.name, r.text, {
         id: r.id,
         pin: !!r.pin,
+        color: Number(r.color),
+        rtl: !!r.rtl,
+        lock: !!r.lock,
         enc: r.enc,
         eol: r.eol,
         lang: r.lang,
@@ -4438,7 +4974,7 @@ function stash(d) {
   if (text === p.original.text) p.edits.delete(p.n);
   else p.edits.set(p.n, { ...p.original, text });
 }
-function savePages(d, as) {
+function savePages(d, as, copy) {
   const p = d.page;
   if (!p.edit)
     throw Error("읽기 전용에서는 저장할 수 없습니다. 구간 편집을 선택하세요.");
@@ -4456,7 +4992,7 @@ function savePages(d, as) {
   if (!p.file) {
     const id = ++taskSerial;
     if (p.busy) throw Error("저장 중입니다.");
-    saves.set(id, { d, rev: d.rev });
+    saves.set(id, { d, rev: d.rev, copy });
     p.busy = true;
     d.request = (d.request || 0) + 1;
     mount();
@@ -4478,7 +5014,7 @@ function savePages(d, as) {
   a.href = url;
   a.click();
   setTimeout(() => URL.revokeObjectURL(url), 60000);
-  d.dirty = false;
+  if (!copy) d.dirty = false;
   tabs();
   toast("전체 사본 다운로드 요청 · 원본 유지");
 }

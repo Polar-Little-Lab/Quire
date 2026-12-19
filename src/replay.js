@@ -4,7 +4,7 @@ export function replay(text, ops, cursor, repeat) {
   for (let i = 0; i < repeat; i++) {
     for (const op of ops) {
       if (op.kind === "motion") {
-        const start = text.lastIndexOf("\n", pos - 1) + 1,
+        const start = pos === 0 ? 0 : text.lastIndexOf("\n", pos - 1) + 1,
           col = pos - start;
         let line = start;
         for (let j = 0; j < Math.abs(op.lines); j++) {

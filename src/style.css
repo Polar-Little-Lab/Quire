@@ -1085,3 +1085,18 @@ button:disabled {
   background: var(--bar);
   border-radius: 8px;
 }
+.paint0 {
+  background-color: #4c82f840 !important;
+}
+.paint1 {
+  background-color: #9966ff44 !important;
+}
+.paint2 {
+  background-color: #ff992246 !important;
+}
+.paint3 {
+  background-color: #fa5a9444 !important;
+}
+.paint4 {
+  background-color: #29c0eb44 !important;
+}

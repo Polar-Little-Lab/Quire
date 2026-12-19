@@ -1,6 +1,6 @@
 {
   "name": "quire",
-  "version": "0.8.0",
+  "version": "0.8.1",
   "description": "",
   "directories": {
     "test": "tests"
@@ -38,6 +38,7 @@
     "@codemirror/state": "^6.7.6",
     "@codemirror/view": "^6.44.3",
     "@lezer/highlight": "^1.2.5",
+    "@noble/hashes": "^2.5.1",
     "lucide": "^1.94.0"
   },
   "devDependencies": {

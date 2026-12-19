@@ -1,0 +1,26 @@
+exec(open('tests/ui.py').read().split("click('demo')")[0])
+def menu(n):click("more");click('menu:'+n)
+ed=p.locator('.cm-content').first
+ed.fill("abc")
+menu("checksum");click('digest')
+assert p.locator('#hashResult').inner_text()=='ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad'
+click('dismiss');menu('toggleLock')
+assert ed.get_attribute('contenteditable')=='false'
+menu('unlockAll')
+ed.fill("run1 RUN run\nok")
+ed.focus();key('Control+Home');key('End')
+for _ in range(3):key('Shift+ArrowLeft')
+menu('colorMarks');click('paint:all')
+assert ed.locator('.paint0').count()==2,ed.inner_html()
+click('paint:clearAll');click('dismiss')
+menu('multiSelect');p.uncheck('#multiCase');p.check('#multiWord');click('multi:all')
+p.keyboard.type('X')
+assert text().strip()=='run1 X X\nok',text()
+click("dismiss")
+menu('EDIT_DUP_LINE')
+assert text().count('run1')==2,text()
+menu("moreTabs");click('tabAction:color2')
+assert p.locator('.tab.chosen.paint2').count()
+assert not errors,errors
+print('hash, lock, marks, multi-selection, tab color ok')
+b.close();pw.stop()

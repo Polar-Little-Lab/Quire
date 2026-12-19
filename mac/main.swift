@@ -385,6 +385,21 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMess
         case "pluginFolder","runTool","stopTool","openWith","revealFile","topmost","mini","printText":
             guard message.webView===web else {return}
             nativeTool(op,p)
+        case "reload":
+            guard let old=p["token"] as? String,let url=files[old]?.url,let id=p["id"] as? Int,let rev=p["rev"] as? Int else {return}
+            io.async { [self] in
+                do {
+                    let data=try readDocument(url),token=UUID().uuidString
+                    let tail=try tailState(url,data)
+                    let handle=Handle(url:url,digest:SHA256.hash(data:data))
+                    let encoded=data.base64EncodedString()
+                    DispatchQueue.main.async { [self] in
+                        files[token]=handle;tails[token]=tail
+                        send(["op":"reload","previous":old,"token":token,"id":id,"rev":rev,"data":encoded])
+                    }
+                } catch { DispatchQueue.main.async { [self] in send(["op":"reload","error":error.localizedDescription]) } }
+            }
+        case "fullView":window.toggleFullScreen(nil)
         case "save":save(p)
         case "showBackups":
             if let dir=try? backupDirectory() {NSWorkspace.shared.open(dir)}
