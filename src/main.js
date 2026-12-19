@@ -5104,7 +5104,7 @@ async function go(cmd) {
 
       case "menu":
         hide();
-        return go(arg);
+        return go(cmd.slice(5));
       case "hide":
         hide();
         break;

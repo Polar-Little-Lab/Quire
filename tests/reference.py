@@ -379,7 +379,6 @@ def monitor():
    if body()=="alpha\nbeta":break
    time.sleep(.2)
   record("VIEW_MONITORING",body())
-@stage
 def bidi():
  # DirectWrite in NPP disables RTL. Set GDI for this isolated fixture only.
  config=Path("npp/config.xml")
@@ -395,6 +394,7 @@ def bidi_fixture():
   user.GetWindowLongW.argtypes=[w.HWND,c.c_int]
   for op in ["EDIT_RTL","EDIT_LTR"]:
    run(op);record(op,bool(user.GetWindowLongW(editor,-20)&0x400000))
+stage(bidi)
 @stage
 def matching():
  with fixture("cat dog cat cat"):
@@ -443,8 +443,9 @@ def saveVariants():
    post(op);time.sleep(.6)
    d=next(x for x in dialogs() if title(x) in ("Save As","Save a Copy As"))
    field=next(x for x,k in children(d) if k=="Edit" and value(x) in ("example","example.txt"))
-   name=c.create_unicode_buffer(str(out))
-   send(field,12,0,c.addressof(name))
+   send(field,177,0,-1)
+   for ch in str(out):send(field,258,ord(ch))
+   time.sleep(.2)
    if value(field)!=str(out):raise ValueError("unexpected dialog")
    button=next(x for x,k in children(d) if k=="Button" and user.GetDlgCtrlID(x)==1)
    user.PostMessageW(button,245,0,0)
