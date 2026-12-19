@@ -48,14 +48,12 @@ const input = "alpha\nbeta\ncharlie";
 for (const [command, ops] of Object.entries({
   EDIT_DUP_LINE: ["EDIT_DUP_LINE"],
   EDIT_LINE_DOWN: ["EDIT_LINE_DOWN"],
-  EDIT_LINE_UP: ["VIEW_GOTO_END", "EDIT_LINE_UP"],
+  EDIT_LINE_UP: ["EDIT_LINE_DOWN", "EDIT_LINE_UP"],
   EDIT_BLANKLINEBELOWCURRENT: ["EDIT_BLANKLINEBELOWCURRENT"],
   EDIT_DELETE: ["EDIT_DELETE"],
   EDIT_UNDO: ["EDIT_DUP_LINE", "EDIT_UNDO"],
   EDIT_REDO: ["EDIT_DUP_LINE", "EDIT_UNDO", "EDIT_REDO"],
   EDIT_SELECTALL: ["EDIT_SELECTALL", "EDIT_DELETE"],
-  VIEW_GOTO_START: ["VIEW_GOTO_END", "VIEW_GOTO_START", "EDIT_DELETE"],
-  VIEW_GOTO_END: ["VIEW_GOTO_END", "EDIT_DUP_LINE"],
 })) {
   let state = EditorState.create({ doc: input, extensions: [history()] });
   const target = {
@@ -79,4 +77,14 @@ for (const [command, ops] of Object.entries({
     quire: state.doc.toString(),
   });
 }
-fs.writeFileSync("cases.json", JSON.stringify(cases));
+import {tabOrder} from "../src/tabOrder.js"
+const tabs=Array.from({length:9},(_,i)=>"pane"+(i+1)+".txt")
+for(const [id,op] of Object.entries({
+ GOTO_START:"toStart",GOTO_END:"toEnd",TAB_START:"first",TAB_END:"last",TAB_NEXT:"next",TAB_PREV:"prev",TAB_MOVEFORWARD:"forward",TAB_MOVEBACKWARD:"back",...Object.fromEntries(tabs.map((_,i)=>["TAB"+(i+1),String(i+1)]))
+})){
+ const start=id==="TAB2"?3:2
+ const r=tabOrder(tabs,tabs[start-1],op)
+ cases.push({id:"IDM_VIEW_"+id,sample:tabs.join(" ")+" / "+start,tabs,start,quire:[r.id,...r.ids].join(" ")})
+}
+fs.writeFileSync("cases.json",JSON.stringify(cases))
+

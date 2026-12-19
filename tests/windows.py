@@ -33,12 +33,29 @@ folder=Path("fixtures");folder.mkdir(exist_ok=True)
 for i,row in enumerate(cases):
  file=(folder/f"t{i}.txt").resolve()
  file.write_bytes(row["sample"].encode())
- proc=subprocess.Popen([str(Path("npp/notepad++.exe").resolve()),"-multiInst","-nosession","-noPlugin",str(file)])
+ inputs=[file]
+ if 'tabs' in row:
+  inputs=[(folder/name).resolve() for name in row['tabs']]
+  for path in inputs:path.write_text('test')
+ proc=subprocess.Popen([str(Path("npp/notepad++.exe").resolve()),"-multiInst","-nosession","-noPlugin",*map(str,inputs)])
  try:
-  h=window(proc,file.name)
-  for op in row.get("ops",["IDM_EDIT_SELECTALL",row["id"]]):cmd(h,ids[op])
-  cmd(h,41006)
-  text=file.read_bytes().hex() if row.get("hex") else file.read_text(encoding="utf-8-sig")
+  h=window(proc,inputs[-1].name)
+  if 'tabs' in row:
+   def title():
+    t=c.create_unicode_buffer(1024)
+    user.GetWindowTextW(h,t,len(t))
+    return next(x for x in row['tabs'] if x in t.value)
+   cmd(h,ids['IDM_VIEW_TAB'+str(row['start'])])
+   cmd(h,ids[row['id']])
+   names=[title()]
+   for n in range(1,len(inputs)+1):
+    cmd(h,ids['IDM_VIEW_TAB'+str(n)])
+    names.append(title())
+   text=' '.join(names)
+  else:
+   for op in row.get("ops",["IDM_EDIT_SELECTALL",row["id"]]):cmd(h,ids[op])
+   cmd(h,41006)
+   text=file.read_bytes().hex() if row.get("hex") else file.read_text(encoding="utf-8-sig")
   row.update(npp=text,match=text==row["quire"])
   print(row['id'],repr(text),repr(row["quire"]),row['match'],flush=True)
  except Exception as error:

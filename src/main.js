@@ -1,3 +1,4 @@
+import {tabOrder} from "./tabOrder.js";
 import {closeBrackets,closeBracketsKeymap} from "@codemirror/autocomplete";import {indentUnit} from "@codemirror/language";
 import {deleteCharForward} from "@codemirror/commands"
 import {visualMarks,revealRange,foldLevel,hideLines} from "./visual.js"
@@ -2888,23 +2889,9 @@ function handleTabs(op) {
         closeDoc(d, true);
     return;
   }
-  if (["forward", "back"].includes(op)) {
-    const j = i + (op === "forward" ? 1 : -1);
-    if (ids[j] != null && !!byID(ids[j]).pin === !!current.pin) {
-      [ids[i], ids[j]] = [ids[j], ids[i]];
-      node.tabs = ids;
-      tabs();
-    }
-    return;
-  }
-  const dest =
-    {
-      first: 0,
-      last: ids.length - 1,
-      next: (i + 1) % ids.length,
-      prev: (i + ids.length - 1) % ids.length,
-    }[op] ?? Number(op) - 1;
-  if (ids[dest] != null) switchTo(byID(ids[dest]));
+  const result=tabOrder(ids,current.id,op,x=>byID(x).pin)
+  if(result.ids!==ids){node.tabs=result.ids;tabs()}
+  else if(current.id!==result.id)switchTo(byID(result.id))
 }
 let queueSave = [];
 function saveFollowing() {
@@ -3135,7 +3122,7 @@ document.addEventListener("contextmenu",e=>{
 })
 
 
-const moreOps={project1:"프로젝트 패널 1",project2:"프로젝트 패널 2",project3:"프로젝트 패널 3",advanced:"편집 환경 · 구문 색상 · 설정 이전",clipboardPanel:"클립보드 형식",nameCopy:"파일 이름 복사",webSearch:"선택 영역 웹 검색",searchSite:"웹 검색 엔진",nativePanel:"파일과 시스템",support:"정보 · 진단 · 업데이트",
+const moreOps={VIEW_GOTO_START:"현재 탭 맨 앞으로",VIEW_GOTO_END:"현재 탭 맨 뒤로",project1:"프로젝트 패널 1",project2:"프로젝트 패널 2",project3:"프로젝트 패널 3",advanced:"편집 환경 · 구문 색상 · 설정 이전",clipboardPanel:"클립보드 형식",nameCopy:"파일 이름 복사",webSearch:"선택 영역 웹 검색",searchSite:"웹 검색 엔진",nativePanel:"파일과 시스템",support:"정보 · 진단 · 업데이트",
  results:"검색 결과 목록",resultNextHit:"다음 검색 결과",resultPrevHit:"이전 검색 결과",selNext:"선택값 찾아 다음으로",selPrev:"선택값 찾아 이전으로",volatileNext:"선택값 임시 검색 · 다음",volatilePrev:"선택값 임시 검색 · 이전",rangeChar:"문자 범위 찾기",changedNext:"다음 수정 위치",changedPrev:"이전 수정 위치",changedClear:"수정 위치 기록 지우기",copyPaint:"색상 표시 복사",copyFound:"검색 일치 복사",cutMarks:"북마크 행 잘라내기",pasteMarks:"북마크 행 붙여넣기",
  switches:"공백·개행·들여쓰기 표시",folds:"단계별 접기 · 행 숨김",focusMode:"집중 모드",syncOptions:"분할 창 동기화",orderTabs:"창 정렬 및 최근 탭",recentTab:"직전 탭으로",otherView:"다른 영역으로 이동",cloneOther:"다른 영역에 복제",switchView:"다음 영역으로 전환",moveWindow:"별도 창으로 이동",typeMode:"덮어쓰기 모드",virtualSpace:"가상 공간 전환",callTip:"함수 매개변수 힌트",pathHint:"경로 자동 완성",charPanel:"문자표",stamp:"사용자 날짜와 시간",stampLong:"긴 날짜와 시간",startSelect:"선택 시작 · 종료",startColumn:"직사각 선택 시작 · 종료",toggleComment2:"주석 전환",eolLF:"개행 변환 · LF",eolCR:"개행 변환 · CR",eolCRLF:"개행 변환 · CRLF"
 }
@@ -3346,6 +3333,7 @@ case "debugInfo":modal("진단 정보",'<pre class="output">'+esc(["Quire "+APP_
 
 
 
+case "VIEW_GOTO_START":case "VIEW_GOTO_END":handleTabs(k.endsWith("START")?"toStart":"toEnd");break
 case "orderTabs":orderPanel();break
 case "order":sortOpen(arg);break
 case "advanced":hide();advancedPanel();break
@@ -4055,7 +4043,7 @@ case "cutMarks":case "pasteMarks":{
             next: "다음 탭",
             first: "첫 탭",
             last: "마지막 탭",
-            back: "앞으로 옮기기",
+            toStart:"맨 앞으로 옮기기",toEnd:"맨 뒤로 옮기기",back: "앞으로 옮기기",
             forward: "뒤로 옮기기",
             left: "왼쪽 탭 닫기",
             right: "오른쪽 탭 닫기",
