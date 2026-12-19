@@ -1,0 +1,41 @@
+import { macro } from "./core.js";
+export function replay(text, ops, cursor, repeat) {
+  let pos = cursor;
+  for (let i = 0; i < repeat; i++) {
+    for (const op of ops) {
+      if (op.kind === "motion") {
+        const start = text.lastIndexOf("\n", pos - 1) + 1,
+          col = pos - start;
+        let line = start;
+        for (let j = 0; j < Math.abs(op.lines); j++) {
+          if (op.lines < 0)
+            line = line > 1 ? text.lastIndexOf("\n", line - 2) + 1 : 0;
+          else {
+            const end = text.indexOf("\n", line);
+            line = end < 0 ? text.length : end + 1;
+          }
+        }
+        const end = text.indexOf("\n", line),
+          limit = end < 0 ? text.length : end;
+        pos =
+          op.edge === "end"
+            ? limit
+            : op.edge === "start"
+              ? line
+              : Math.max(line, Math.min(limit, line + col + op.delta));
+      } else if (op.kind === "input") {
+        const from = pos + op.offset,
+          to = from + op.remove;
+        if (from < 0 || to > text.length)
+          throw Error("커서에서 기록한 편집 범위를 벗어났습니다.");
+        text = text.slice(0, from) + op.text + text.slice(to);
+        pos = from + op.after;
+      } else {
+        text = macro(text, [op]);
+        pos = Math.min(pos, text.length);
+      }
+      if (text.length > 16000000) throw Error("매크로 결과가 너무 큽니다.");
+    }
+  }
+  return { text, pos };
+}

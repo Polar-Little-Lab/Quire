@@ -1,3 +1,4 @@
+import { numberLabel } from "./core.js";
 import { transforms } from "./transforms.js";
 import {
   EditorState,
@@ -29,9 +30,12 @@ import {
   undo,
   redo,
   toggleComment,
+  addCursorAbove,
+  addCursorBelow,
 } from "@codemirror/commands";
 import {
   selectNextOccurrence,
+  selectSelectionMatches,
   highlightSelectionMatches,
 } from "@codemirror/search";
 import {
@@ -393,8 +397,12 @@ function config(d) {
     pref.active ? [highlightActiveLine(), highlightActiveLineGutter()] : [],
     pref.wrap ? EditorView.lineWrapping : [],
     d.large ? [] : langs[d.lang](),
-    EditorState.readOnly.of(d === watching || (!!d.page && !d.page.edit)),
-    EditorView.editable.of(d !== watching && (!d.page || !!d.page.edit)),
+    EditorState.readOnly.of(
+      d === watching || (!!d.page && (!d.page.edit || d.page.busy)),
+    ),
+    EditorView.editable.of(
+      d !== watching && (!d.page || (!!d.page.edit && !d.page.busy)),
+    ),
     EditorView.editorAttributes.of({
       class: pref.theme === 1 && d.lang === "일반 텍스트" ? "serif" : "",
     }),
@@ -421,12 +429,57 @@ function init(d, text) {
       indentOnInput(),
       keymap.of([
         { key: "Mod-d", run: selectNextOccurrence },
+        { key: "Mod-Shift-l", run: selectSelectionMatches },
+        { key: "Mod-Alt-ArrowUp", run: addCursorAbove },
+        { key: "Mod-Alt-ArrowDown", run: addCursorBelow },
         ...defaultKeymap,
         ...historyKeymap,
         ...foldKeymap,
         indentWithTab,
       ]),
       EditorView.updateListener.of((u) => {
+        if (record && !syncing && current === d)
+          for (const tr of u.transactions) {
+            const event = tr.annotation(Transaction.userEvent) || "";
+            const before = tr.startState.selection.main.head,
+              after = tr.state.selection.main.head;
+            if (
+              tr.docChanged &&
+              /^(input|delete)/.test(event) &&
+              event !== "input.quire"
+            ) {
+              if (tr.startState.selection.ranges.length > 1) {
+                record = false;
+                toast("여러 커서 기록은 열 편집 명령을 이용하세요.");
+                break;
+              }
+              tr.changes.iterChanges((a, b, c, e, ins) =>
+                recordOp({
+                  kind: "input",
+                  offset: a - before,
+                  remove: b - a,
+                  text: ins.toString(),
+                  after: after - c,
+                }),
+              );
+            } else if (!tr.docChanged && tr.selection && before !== after) {
+              const a = tr.startState.doc.lineAt(before),
+                b = tr.state.doc.lineAt(after);
+              recordOp({
+                kind: "motion",
+                lines: b.number - a.number,
+                delta: after - b.from - (before - a.from),
+                edge:
+                  a.number === b.number
+                    ? after === b.from
+                      ? "start"
+                      : after === b.to
+                        ? "end"
+                        : null
+                    : null,
+              });
+            }
+          }
         mirror(d, u);
         if (
           u.docChanged ||
@@ -1147,7 +1200,8 @@ const check = (id, name, on) =>
 const note = (t) => '<p class="note">' + t + "</p>";
 const action = (id, text) => btn(id, text, "", "primary");
 function change(changes) {
-  if (current.page && !current.page.edit) throw Error("읽기 전용입니다.");
+  if (current.page && (!current.page.edit || current.page.busy))
+    throw Error("읽기 전용입니다.");
   if (current === watching) throw Error("먼저 모니터링을 중지하세요.");
   const mapped = current.state.changes(changes);
   const head = mapped.mapPos(current.state.selection.main.head, 1);
@@ -1381,13 +1435,27 @@ function col() {
   show(
     "col",
     "열 편집",
-    `<small>${ranges.length}개 영역 선택</small>${field("작업", select("colmode", ["앞에 추가", "뒤에 추가", "번호 매기기", "내용 교체"], "앞에 추가"))}${field("삽입할 값 · 번호는 시작값", '<input id="colvalue" placeholder="예시  KR-">')}<h4>결과 미리보기</h4><pre id="colprev"></pre>${action("applyCol", ranges.length + "개 영역에 적용")}${note("여러 줄을 선택하면 각 행 전체에, 여러 커서를 두면 각각 선택한 부분에 적용합니다.")}`,
+    `<small>${ranges.length}개 영역 선택</small><div class="row">${btn("multiUp", "위 커서")}${btn("multiDown", "아래 커서")}${btn("multiAll", "같은 값 모두")}</div>${field("작업", select("colmode", ["앞에 추가", "뒤에 추가", "번호 매기기", "내용 교체"], "앞에 추가"))}${field("삽입할 값 · 번호는 시작값", '<input id="colvalue" placeholder="예시  KR-">')}<div id="numOpts" hidden>${field("증가량", '<input type="number" id="step" value="1">')}${field("반복 행", '<input type="number" min="1" id="repeatNum" value="1">')}${field("최소 자릿수", '<input type="number" min="0" max="64" id="widthNum" value="0">')}${field("진법", select("radix", ["10", "16", "8", "2"], "10"))}</div><h4>결과 미리보기</h4><pre id="colprev"></pre>${action("applyCol", ranges.length + "개 영역에 적용")}${note("여러 줄을 선택하면 각 행 전체에, 여러 커서를 두면 각각 선택한 부분에 적용합니다.")}`,
     "열 편집",
   );
   const state = current.state,
     mode = $("colmode"),
     val = $("colvalue");
+  const num = () => ({
+    value: val.value || "1",
+    step: +$("step").value,
+    repeat: +$("repeatNum").value,
+    width: +$("widthNum").value,
+    radix: +$("radix").value,
+  });
   function edits(preview) {
+    if (
+      mode.value === "번호 매기기" &&
+      (!Number.isSafeInteger(num().repeat) ||
+        num().repeat < 1 ||
+        !Number.isSafeInteger(num().step))
+    )
+      throw Error("반복 행은 양의 정수, 증가량은 정수여야 합니다.");
     let m = mode.value;
     if (m === "번호 매기기" && !Number.isSafeInteger(Number(val.value || 1)))
       throw Error("시작값에 정수를 입력하세요.");
@@ -1399,7 +1467,7 @@ function col() {
             : m === "뒤에 추가"
               ? old + val.value
               : m === "번호 매기기"
-                ? Number(val.value || 1) + i + " " + old
+                ? numberLabel(num(), i) + old
                 : val.value;
       return { from, to, insert };
     });
@@ -1413,7 +1481,11 @@ function col() {
       $("colprev").textContent = e.message;
     }
   };
-  mode.onchange = val.oninput = update;
+  mode.onchange = () => {
+    $("numOpts").hidden = mode.value !== "번호 매기기";
+    update();
+  };
+  val.oninput = $("numOpts").oninput = update;
   update();
   val.focus();
   $("drawer").querySelector(".primary").onclick = () => {
@@ -1423,6 +1495,7 @@ function col() {
       change(edits(false));
       recordOp({
         kind: "col",
+        ...num(),
         mode: mode.value,
         value: mode.value === "번호 매기기" ? val.value || "1" : val.value,
       });
@@ -1482,7 +1555,7 @@ function macroPane() {
       "primary",
     ) +
       note(
-        "열 편집 · 모두 바꾸기 · 아래 행 명령을 기록합니다. 직접 입력한 키는 포함되지 않습니다.",
+        "본문 입력과 삭제, 커서 이동, 열 편집, 전체 치환을 기록합니다. 입력값에 민감한 내용을 포함하지 마세요.",
       ) +
       btn("trim", "행 끝 공백 제거") +
       btn("sort", "행 정렬") +
@@ -1494,7 +1567,11 @@ function macroPane() {
         .map((o, i) => "<p>" + esc(i + 1 + ". " + opName(o)) + "</p>")
         .join("") +
       (ops.length
-        ? btn("macroPlay", "선택 또는 전체 재생", "play", "primary") +
+        ? field(
+            "반복 횟수",
+            '<input id="times" type="number" min="1" max="10000" value="1">',
+          ) +
+          btn("macroPlay", "재생", "play", "primary") +
           btn("macroSave", "이름으로 저장", "save")
         : "") +
       "<h4>저장한 매크로</h4>" +
@@ -1512,12 +1589,45 @@ function macroPane() {
   );
 }
 const opName = (o) =>
-  o.kind === "rx"
-    ? o.find + " → " + o.replace
-    : o.kind === "col"
-      ? o.mode + " " + o.value
-      : { trim: "행 끝 정리", sort: "행 정렬", unique: "중복 제거" }[o.kind];
-async function play(list) {
+  o.kind === "input"
+    ? "입력 " + o.text.length + "자 · 삭제 " + o.remove + "자"
+    : o.kind === "motion"
+      ? "커서 이동 " + o.lines + "행 · " + o.delta + "열"
+      : o.kind === "rx"
+        ? o.find + " → " + o.replace
+        : o.kind === "col"
+          ? o.mode + " " + o.value
+          : { trim: "행 끝 정리", sort: "행 정렬", unique: "중복 제거" }[
+              o.kind
+            ];
+async function play(list, times = 1) {
+  if (
+    !Number.isInteger(times) ||
+    times < 1 ||
+    times > 10000 ||
+    times * list.length > 100000
+  )
+    throw Error("반복 횟수를 줄이세요. 최대 1만 회, 총 10만 동작입니다.");
+  if (list.some((x) => ["motion", "input"].includes(x.kind))) {
+    const target = current,
+      base = target.state,
+      { result } = await run({
+        text: base.doc.toString(),
+        ops: list,
+        cursor: base.selection.main.head,
+        repeat: times,
+      });
+    if (target !== current || doc() !== base.doc)
+      throw Error("본문이 바뀌어 중단했습니다.");
+    change({ from: 0, to: doc().length, insert: result.text });
+    v().dispatch({
+      selection: { anchor: Math.min(result.pos, doc().length) },
+      scrollIntoView: true,
+    });
+    return;
+  }
+  if (times > 1) list = Array(times).fill(list).flat();
+
   const d = current,
     s = d.state,
     m = s.selection.main,
@@ -1646,7 +1756,7 @@ const saves = new Map();
 function save(as = false) {
   if (link && current === linkedDoc)
     return link.save(as, current.enc, current.eol);
-  if (current.page) return savePages(current);
+  if (current.page) return savePages(current, as);
   if (watching === current) throw Error("추적을 중지한 뒤 저장하세요.");
   let d = current,
     name = d.name;
@@ -1716,6 +1826,20 @@ window.quireReceive = (p) => {
     return;
   }
   try {
+    if (["cancel", "largeSaved"].includes(p.op) && saves.get(p.id)?.d.page) {
+      const d = saves.get(p.id).d;
+      d.page.busy = false;
+      if (p.overwrite && !p.error) {
+        d.dirty = false;
+        d.page.edits.clear();
+        d.page.size = p.size;
+        d.page.count = Math.max(1, Math.ceil(p.size / PAGE));
+        d.page.edit = false;
+        init(d, "");
+        mount();
+        loadPage(d, Math.min(d.page.n, d.page.count - 1)).catch(error);
+      } else mount();
+    }
     if (p.op === "tail" && p.token !== watching?.token) return;
     if (p.error) {
       const failed = saves.get(p.id);
@@ -1745,7 +1869,7 @@ window.quireReceive = (p) => {
       saves.delete(p.id);
       if (a && a.d.rev === a.rev) a.d.dirty = false;
       tabs();
-      toast("전체 사본을 저장했습니다.");
+      toast(p.overwrite ? "원본을 저장했습니다." : "전체 사본을 저장했습니다.");
       return;
     }
     if (p.op === "saved") {
@@ -2373,9 +2497,7 @@ async function go(cmd) {
         init(current, p.original.text);
         mount();
         v().focus();
-        toast(
-          "수정한 구간은 자동 복구되지 않습니다. 전체 사본으로 저장하세요.",
-        );
+        toast("수정한 구간은 자동 복구되지 않습니다. 저장 후 닫으세요.");
         break;
       }
       case "prevPage":
@@ -2600,6 +2722,17 @@ async function go(cmd) {
       case "rollback":
         rollback();
         break;
+      case "multiUp":
+      case "multiDown":
+      case "multiAll":
+        ({
+          multiUp: addCursorAbove,
+          multiDown: addCursorBelow,
+          multiAll: selectSelectionMatches,
+        })[k](v());
+        col();
+        v().focus();
+        break;
       case "col":
         col();
         break;
@@ -2639,7 +2772,10 @@ async function go(cmd) {
         macroPane();
         break;
       case "macroPlay":
-        await play(ops);
+        record = false;
+        await play(ops, +$("times").value);
+        macroPane();
+        status();
         break;
       case "trim":
       case "sort":
@@ -3709,7 +3845,7 @@ function stash(d) {
   if (text === p.original.text) p.edits.delete(p.n);
   else p.edits.set(p.n, { ...p.original, text });
 }
-function savePages(d) {
+function savePages(d, as) {
   const p = d.page;
   if (!p.edit)
     throw Error("읽기 전용에서는 저장할 수 없습니다. 구간 편집을 선택하세요.");
@@ -3726,8 +3862,20 @@ function savePages(d) {
   const name = "edited-" + d.name;
   if (!p.file) {
     const id = ++taskSerial;
+    if (p.busy) throw Error("저장 중입니다.");
     saves.set(id, { d, rev: d.rev });
-    native.postMessage({ op: "saveLarge", token: p.token, id, name, patches });
+    p.busy = true;
+    d.request = (d.request || 0) + 1;
+    mount();
+    native.postMessage({
+      op: "saveLarge",
+      token: p.token,
+      id,
+      name,
+      patches,
+      overwrite: !as,
+      backup: get("backup", "버전별 보관"),
+    });
     return;
   }
   parts.push(p.file.slice(offset));
@@ -3757,10 +3905,17 @@ async function largeOpen(source) {
 
 function paging(d) {
   const p = d.page;
-  return `<div class="paging">${btn("prevPage", "", "up", "", "앞 페이지")}<input aria-label="페이지" type="number" min="1" max="${p.count}" value="${p.n + 1}"> / ${p.count}${btn("nextPage", "", "down", "", "뒷 페이지")}${btn("lastPage", "끝")}<span>${(p.size / 1048576).toFixed(1)} MiB · ${p.edit ? "구간 편집 · 사본 저장" : "읽기 전용"}</span>${p.edit ? btn("save", "전체 사본 저장", "save", "end") : btn("editPage", "구간 편집") + btn("whole", "전체 검색", "find", "end")}</div>`;
+  return `<div class="paging">${btn("prevPage", "", "up", "", "앞 페이지")}<input aria-label="페이지" type="number" min="1" max="${p.count}" value="${p.n + 1}"> / ${p.count}${btn("nextPage", "", "down", "", "뒷 페이지")}${btn("lastPage", "끝")}<span>${(p.size / 1048576).toFixed(1)} MiB · ${p.edit ? "구간 편집" : "읽기 전용"}</span>${p.edit ? (p.token ? btn("save", "원본 저장", "save", "end") : "") + btn("saveas", "전체 사본 저장", "save") : btn("editPage", "구간 편집") + btn("whole", "전체 검색", "find", "end")}</div>`;
 }
 async function loadPage(d, n, highlight) {
-  if (!d.page || !Number.isInteger(n) || n < 0 || n >= d.page.count) return;
+  if (
+    !d.page ||
+    d.page.busy ||
+    !Number.isInteger(n) ||
+    n < 0 ||
+    n >= d.page.count
+  )
+    return;
   let req = (d.request = (d.request || 0) + 1);
   const original = await readPage(d.page, n);
   let text = original.text;

@@ -101,3 +101,37 @@ test("all transformations have unique ids and accept text", () => {
 });
 test("invalid numeric input fails before replacing anything", () =>
   assert.throws(() => transform.SORTLINES_INTEGER_ASCENDING("12\nabc\n")));
+
+import { numberLabel } from "../src/core.js";
+import { replay } from "../src/replay.js";
+for (const [find, replace, text, expected] of [
+  [String.raw`(?i)tx=\K\d+`, "X", "TX=200", "TX=X"],
+  [String.raw`\h+\R`, "/", "a   \nb", "a/b"],
+  [String.raw`(?s)a.*b`, "ok", "a\nb", "ok"],
+  [String.raw`\Qa.b\E`, "x", "a.b axb", "x axb"],
+  ["(?<name>abc)", "\\U${name}\\E\\n\\1", "abc", "ABC\nabc"],
+])
+  test(find, () =>
+    assert.equal(
+      apply(text, scan({ text, find, replace, rx: true })),
+      expected,
+    ),
+  );
+test("hex columns", () =>
+  assert.equal(
+    numberLabel({ value: "14", step: 2, width: 4, radix: 16, repeat: 2 }, 2),
+    "0010 ",
+  ));
+test("replay", () =>
+  assert.equal(
+    replay(
+      "ab",
+      [
+        { kind: "input", offset: 0, remove: 0, text: "X", after: 1 },
+        { kind: "motion", lines: 0, delta: 1 },
+      ],
+      0,
+      2,
+    ).text,
+    "XaXb",
+  ));

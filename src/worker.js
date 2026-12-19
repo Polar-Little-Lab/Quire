@@ -1,8 +1,14 @@
+import { replay } from "./replay.js";
 import { scan, apply, macro } from "./core.js";
 self.onmessage = (e) => {
   try {
     let p = e.data;
-    const result = p.ops ? macro(p.text, p.ops) : scan(p);
+    const result =
+      p.cursor != null
+        ? replay(p.text, p.ops, p.cursor, p.repeat)
+        : p.ops
+          ? macro(p.text, p.ops)
+          : scan(p);
     self.postMessage({ result, output: p.demo ? apply(p.text, result) : null });
   } catch (err) {
     self.postMessage({

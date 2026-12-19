@@ -1,3 +1,4 @@
+import { pattern } from "./regex.js";
 // Exact offsets are UTF-8 bytes, independent of JS UTF-16 indices.
 const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 let rest = new Uint8Array(),
@@ -58,7 +59,7 @@ self.onmessage = ({ data: { buffer, term, regex, final } }) => {
       end = Math.min(bytes.length, Math.max(i, end));
     } else {
       const text = decoder.decode(bytes.subarray(0, end));
-      const re = new RegExp(term, "gu");
+      const re = pattern(term);
       let byte = 0;
       for (let start = 0; start < text.length;) {
         let stop = text.indexOf("\n", start);

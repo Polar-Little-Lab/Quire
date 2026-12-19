@@ -1,3 +1,4 @@
+import { pattern, expand } from "./regex.js";
 export function scan({
   text,
   find,
@@ -7,8 +8,12 @@ export function scan({
   limit = 30000,
 }) {
   if (!find) return [];
-  const pattern = rx ? find : find.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const re = new RegExp(pattern, "gmu" + (exact ? "" : "i"));
+  const re = rx
+    ? pattern(find, exact)
+    : new RegExp(
+        find.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"),
+        "gmu" + (exact ? "" : "i"),
+      );
   const results = [];
   let size = 0;
   for (const m of text.matchAll(re)) {
@@ -16,15 +21,7 @@ export function scan({
       throw Error(
         "일치 항목이 " + limit + "개를 넘었습니다. 범위를 좁혀 주세요.",
       );
-    const insert = rx
-      ? replace.replace(/\$\$|\$&|\$([1-9][0-9]?)/g, (s, i) => {
-          if (s === "$$") return "$";
-          if (s === "$&") return m[0];
-          if (+i >= m.length)
-            throw Error(s + "에 해당하는 괄호 묶음이 없습니다.");
-          return m[i] ?? "";
-        })
-      : replace;
+    const insert = rx ? expand(replace, m) : replace;
     size += insert.length;
     if (size > 16000000) throw Error("치환 결과가 너무 큽니다.");
     results.push({ from: m.index, to: m.index + m[0].length, insert });
@@ -39,6 +36,19 @@ export function apply(text, arr) {
     pos = x.to;
   }
   return out + text.slice(pos);
+}
+export function numberLabel(o, i) {
+  const n =
+    Number(o.value) + Number(o.step ?? 1) * Math.floor(i / (o.repeat || 1));
+  if (!Number.isSafeInteger(n)) throw Error("번호 범위를 확인하세요.");
+  return (
+    (n < 0 ? "-" : "") +
+    Math.abs(n)
+      .toString(Number(o.radix || 10))
+      .toUpperCase()
+      .padStart(Math.min(64, o.width || 0), "0") +
+    " "
+  );
 }
 export function macro(text, ops) {
   let out = text;
@@ -57,7 +67,7 @@ export function macro(text, ops) {
             : o.mode === "뒤에 추가"
               ? s + o.value
               : o.mode === "번호 매기기"
-                ? String(+o.value + i) + " " + s
+                ? numberLabel(o, i) + s
                 : o.value,
         )
         .join("\n");

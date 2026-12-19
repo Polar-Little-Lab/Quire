@@ -32,6 +32,15 @@ private func runChecks() throws {
     let copies=try fm.contentsOfDirectory(at:backups,includingPropertiesForKeys:nil)
     precondition(copies.count==3)
     for item in copies {let content=try Data(contentsOf:item);precondition(content==original)}
+    let raw=Data(repeating:65,count:34*1024*1024)
+    try raw.write(to:log)
+    let changed=Data("한글".utf8)
+    try writeLargeCopy(log,log,try fingerprint(log),[["from":100,"to":105,"data":changed.base64EncodedString()]],true,"최근 1개",backups)
+    let updated=try Data(contentsOf:log)
+    var expected=raw;expected.replaceSubrange(100..<105,with:changed);precondition(updated==expected)
+    let all=try fm.contentsOfDirectory(at:backups,includingPropertiesForKeys:nil)
+    let matches=try all.filter{try Data(contentsOf:$0)==raw}
+    precondition(matches.count==1)
     print("Native backup, tail, truncation, range copy and stale input checks passed")
 }
 try runChecks()

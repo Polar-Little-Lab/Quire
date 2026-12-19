@@ -35,9 +35,9 @@ private func fingerprint(_ url: URL) throws -> String {
     let a = try FileManager.default.attributesOfItem(atPath:url.path)
     return [a[.systemFileNumber],a[.size],a[.modificationDate] as? Date].map{String(describing:$0)}.joined(separator:"/") + String((a[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0)
 }
-private func writeLargeCopy(_ input:URL,_ output:URL,_ expected:String,_ patches:[[String:Any]]) throws {
+private func writeLargeCopy(_ input:URL,_ output:URL,_ expected:String,_ patches:[[String:Any]],_ overwrite:Bool=false,_ mode:String?=nil,_ directory:URL?=nil) throws {
     let fm=FileManager.default
-    guard try fingerprint(input)==expected,!fm.fileExists(atPath:output.path) else {throw FileIssue.changed}
+    guard try fingerprint(input)==expected,overwrite ? input==output : !fm.fileExists(atPath:output.path) else {throw FileIssue.changed}
     let tmp=output.deletingLastPathComponent().appendingPathComponent(".quire-"+UUID().uuidString)
     guard fm.createFile(atPath:tmp.path,contents:nil,attributes:[.posixPermissions:0o600]) else {throw FileIssue.unreadable}
     defer {try? fm.removeItem(at:tmp)}
@@ -66,7 +66,22 @@ private func writeLargeCopy(_ input:URL,_ output:URL,_ expected:String,_ patches
     try copyUntil(size)
     try dst.synchronize()
     guard try fingerprint(input)==expected else {throw FileIssue.changed}
-    try fm.moveItem(at:tmp,to:output)
+    if overwrite {
+        if mode != "사용 안 함" {
+            let folder=try directory ?? backupDirectory()
+            let key=SHA256.hash(data:Data(input.standardizedFileURL.path.utf8)).prefix(10).map{String(format:"%02x",$0)}.joined()
+            let bak=folder.appendingPathComponent(key+(mode=="최근 1개" ? ".bak" : "-"+String(Int(Date().timeIntervalSince1970))+"-"+UUID().uuidString+".bak"))
+            let tempBackup=folder.appendingPathComponent(UUID().uuidString)
+            defer {try? fm.removeItem(at:tempBackup)}
+            try fm.copyItem(at:input,to:tempBackup)
+            try fm.setAttributes([.posixPermissions:0o600],ofItemAtPath:tempBackup.path)
+            guard try fingerprint(input)==expected else {throw FileIssue.changed}
+            if fm.fileExists(atPath:bak.path) { _=try fm.replaceItemAt(bak,withItemAt:tempBackup) }
+            else {try fm.moveItem(at:tempBackup,to:bak)}
+        }
+        guard try fingerprint(input)==expected else {throw FileIssue.changed}
+        _=try fm.replaceItemAt(input,withItemAt:tmp)
+    } else {try fm.moveItem(at:tmp,to:output)}
 }
 
 private enum FileIssue: LocalizedError {
@@ -289,15 +304,31 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMess
         case "saveLarge":
             guard let id=p["id"] as? Int,let token=p["token"] as? String,let url=largeFiles[token],
                   let stamp=stamps[token],let patches=p["patches"] as? [[String:Any]] else {return}
-            let panel=NSSavePanel()
-            panel.message="새 파일 이름을 선택하세요. 기존 파일은 덮어쓰지 않습니다."
-            panel.nameFieldStringValue="edited-"+url.lastPathComponent
-            guard panel.runModal() == .OK,let dest=panel.url else {send(["op":"cancel","id":id]);return}
+            guard !saving else {send(["op":"cancel","id":id,"error":"저장 중입니다."]);return}
+            let overwrite=p["overwrite"] as? Bool == true
+            let dest:URL
+            if overwrite {
+                guard confirm("대용량 원본 "+url.lastPathComponent+"에 수정한 구간을 저장할까요?") else {send(["op":"cancel","id":id]);return}
+                dest=url
+            } else {
+                let panel=NSSavePanel()
+                panel.message="새 파일 이름을 선택하세요."
+                panel.nameFieldStringValue="edited-"+url.lastPathComponent
+                guard panel.runModal() == .OK,let picked=panel.url else {send(["op":"cancel","id":id]);return}
+                dest=picked
+            }
+            saving=true
             io.async { [self] in
                 do {
-                    try writeLargeCopy(url,dest,stamp,patches)
-                    DispatchQueue.main.async { [self] in send(["op":"largeSaved","id":id]) }
-                } catch { DispatchQueue.main.async { [self] in send(["op":"cancel","id":id,"error":error.localizedDescription]) } }
+                    try writeLargeCopy(url,dest,stamp,patches,overwrite,p["backup"] as? String)
+                    let fresh=try fingerprint(url)
+                    let size=try url.resourceValues(forKeys:[.fileSizeKey]).fileSize ?? 0
+                    DispatchQueue.main.async { [self] in
+                        saving=false
+                        if overwrite {stamps[token]=fresh}
+                        send(["op":"largeSaved","id":id,"overwrite":overwrite,"size":size])
+                    }
+                } catch { DispatchQueue.main.async { [self] in saving=false;send(["op":"cancel","id":id,"error":error.localizedDescription]) } }
             }
         case "range":
             guard let token=p["token"] as? String,let url=largeFiles[token],let id=p["id"] as? Int,
