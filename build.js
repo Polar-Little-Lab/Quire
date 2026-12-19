@@ -13,8 +13,31 @@ async function bundle(file, define = {}) {
     })
   ).outputFiles[0].text;
 }
+
+const matrix = fs
+  .readFileSync("docs/coverage.csv", "utf8")
+  .trim()
+  .split(/\r?\n/)
+  .slice(1)
+  .map((line) => {
+    const fields = Array.from(
+      (line + ",").matchAll(/(?:"((?:[^"]|"")*)"|([^,]*)),/g),
+      (m) => m[1]?.replaceAll('""', '"') ?? m[2],
+    );
+    if (fields.length !== 13)
+      throw Error("Malformed coverage row " + fields[0]);
+    return [0, 1, 3, 6, 9, 11, 12, 4].map((i) => fields[i]);
+  });
+if (
+  matrix.length !== 496 ||
+  new Set(matrix.map((r) => r[0] + r[1])).size !== 496
+)
+  throw Error("Unexpected coverage matrix");
 const script = await bundle("src/main.js", {
-  APP_VERSION:JSON.stringify(JSON.parse(fs.readFileSync("package.json")).version),
+  APP_MATRIX: JSON.stringify(matrix),
+  APP_VERSION: JSON.stringify(
+    JSON.parse(fs.readFileSync("package.json")).version,
+  ),
   STREAM_SOURCE: JSON.stringify(await bundle("src/stream.js")),
   WORKER_SOURCE: JSON.stringify(await bundle("src/worker.js")),
 });

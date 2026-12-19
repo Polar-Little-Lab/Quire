@@ -69,3 +69,30 @@ for i,row in enumerate(cases):
 bad=[x['id'] for x in cases if not x.get('match')]
 print(f"matched {len(cases)-len(bad)}/{len(cases)}")
 if bad:sys.exit(1)
+
+# Check the selected language in the real Language menu. This does not compare token colors.
+user.GetMenu.argtypes=[w.HWND]
+user.GetMenu.restype=w.HMENU
+user.GetMenuState.argtypes=[w.HMENU,w.UINT,w.UINT]
+user.GetMenuState.restype=w.UINT
+languages=json.loads(Path("languages.json").read_text(encoding="utf-8"))
+fixture=(folder/"language-probe.txt").resolve()
+fixture.write_bytes(languages['sample'].encode())
+proc=subprocess.Popen([str(Path("npp/notepad++.exe").resolve()),"-multiInst","-nosession","-noPlugin",str(fixture)])
+try:
+ h=window(proc,fixture.name)
+ menu=user.GetMenu(h)
+ for item in languages["checks"]:
+  cmd(h,item['number'])
+  state=user.GetMenuState(menu,item["number"],0)
+  title=c.create_unicode_buffer(1024)
+  user.GetWindowTextW(h,title,len(title))
+  item['active']=state!=0xffffffff and bool(state&8)
+  item['clean']=not title.value.startswith('*')
+  if not item['active'] or not item['clean']:print("language check",item['id'],state,item['clean'])
+ print('language selected clean',sum(x['active'] and x['clean'] for x in languages['checks']),'/ 94')
+ Path("language-results.json").write_text(json.dumps(languages,indent=2),encoding="utf-8")
+finally:
+ if proc.poll() is None:proc.terminate()
+ proc.wait(timeout=10)
+

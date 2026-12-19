@@ -178,3 +178,30 @@ for (const spec of specs) {
   extra[spec[1]] = modeFor(spec);
   for (const key of spec[2].split(" ")) extensions.set(key, spec[1]);
 }
+import { javascript } from "@codemirror/lang-javascript";
+import { java } from "@codemirror/lang-java";
+import { python } from "@codemirror/lang-python";
+import { json } from "@codemirror/lang-json";
+import { sql } from "@codemirror/lang-sql";
+import { html } from "@codemirror/lang-html";
+import { xml } from "@codemirror/lang-xml";
+import { css } from "@codemirror/lang-css";
+import { markdown } from "@codemirror/lang-markdown";
+extensions.set("properties", "Properties");
+extensions.set("plaintex", "TeX");
+export const builtins = {
+  ...extra,
+  Properties: () => StreamLanguage.define(properties),
+  TeX: () => StreamLanguage.define(stex),
+  "일반 텍스트": () => [],
+  SQL: sql,
+  JSON: json,
+  Java: java,
+  JavaScript: javascript,
+  TypeScript: () => javascript({ typescript: true }),
+  HTML: html,
+  XML: xml,
+  CSS: css,
+  Python: python,
+  Markdown: markdown,
+};

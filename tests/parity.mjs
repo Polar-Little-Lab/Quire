@@ -77,14 +77,27 @@ for (const [command, ops] of Object.entries({
     quire: state.doc.toString(),
   });
 }
-import {tabOrder} from "../src/tabOrder.js"
-const tabs=Array.from({length:9},(_,i)=>"pane"+(i+1)+".txt")
-for(const [id,op] of Object.entries({
- GOTO_START:"toStart",GOTO_END:"toEnd",TAB_START:"first",TAB_END:"last",TAB_NEXT:"next",TAB_PREV:"prev",TAB_MOVEFORWARD:"forward",TAB_MOVEBACKWARD:"back",...Object.fromEntries(tabs.map((_,i)=>["TAB"+(i+1),String(i+1)]))
-})){
- const start=id==="TAB2"?3:2
- const r=tabOrder(tabs,tabs[start-1],op)
- cases.push({id:"IDM_VIEW_"+id,sample:tabs.join(" ")+" / "+start,tabs,start,quire:[r.id,...r.ids].join(" ")})
+import { tabOrder } from "../src/tabOrder.js";
+const tabs = Array.from({ length: 9 }, (_, i) => "pane" + (i + 1) + ".txt");
+for (const [id, op] of Object.entries({
+  GOTO_START: "toStart",
+  GOTO_END: "toEnd",
+  TAB_START: "first",
+  TAB_END: "last",
+  TAB_NEXT: "next",
+  TAB_PREV: "prev",
+  TAB_MOVEFORWARD: "forward",
+  TAB_MOVEBACKWARD: "back",
+  ...Object.fromEntries(tabs.map((_, i) => ["TAB" + (i + 1), String(i + 1)])),
+})) {
+  const start = id === "TAB2" ? 3 : 2;
+  const r = tabOrder(tabs, tabs[start - 1], op);
+  cases.push({
+    id: "IDM_VIEW_" + id,
+    sample: tabs.join(" ") + " / " + start,
+    tabs,
+    start,
+    quire: [r.id, ...r.ids].join(" "),
+  });
 }
-fs.writeFileSync("cases.json",JSON.stringify(cases))
-
+fs.writeFileSync("cases.json", JSON.stringify(cases));
