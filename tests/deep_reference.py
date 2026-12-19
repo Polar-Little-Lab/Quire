@@ -14,7 +14,7 @@ def panel(key):
 def fields(win):
  return [x for x,cls in children(win) if cls=="Edit"]
 def press(win,*names):
- b=next(x for x,cls in children(win) if cls=="Button" and label(x).lower() in names)
+ b=[x for x,cls in children(win) if cls=="Button" and (label(x).lower() in names or ("choose files" in names and label(x).lower().startswith("choose files")))][-1]
  user.PostMessageW(b,245,0,0);time.sleep(.25)
 def picker(win,target):
  time.sleep(.55)
@@ -25,17 +25,18 @@ def picker(win,target):
  time.sleep(.45)
 def deepFind(key):
  with fixture("cat dog cat",more=[("other.txt","dog cat")] if key=="S10" else []):
-  win=panel("SEARCH_REPLACE" if key=="S10" else key)
+  sel(0,0);win=panel("SEARCH_REPLACE" if key=="S10" else key)
   boxes=fields(win);edit(boxes[0],"cat")
+  if key=="S10":record("RC3_REPLACE_UI",[label(x) for x,k in children(win) if k=="Button"])
   if key=="SEARCH_FIND":
-   press(win,"find next");record("RC3_"+key,selection())
+   sel(0,0);press(win,"find next");record("RC3_"+key,selection())
   elif key in ["SEARCH_REPLACE","S10"]:
    edit(boxes[1],"fox")
    press(win,"replace all" if key!="S10" else "replace all in all opened documents")
    for d in dialogs():
     if d!=win and title(d): 
      for x,cls in children(d):
-      if cls=="Button" and label(x).lower()=="yes":user.PostMessageW(x,245,0,0)
+      if cls=="Button" and (label(x).lower()=="yes" or user.GetDlgCtrlID(x)==6):user.PostMessageW(x,245,0,0)
    time.sleep(.3)
    if key=="S10":
     values=[]
@@ -48,7 +49,7 @@ for op in ["SEARCH_FIND","SEARCH_REPLACE","SEARCH_MARK","S10"]:stage(lambda:deep
 @stage
 def deepGo():
  with fixture("aaa\nbbb\nccc"):
-  win=panel("SEARCH_GOTOLINE");record("RC3_GO_UI",[(k,label(x)) for x,k in children(win) if k in ["Button","Edit"]]);edit(fields(win)[0],"3");press(win,"go","go!")
+  win=panel("SEARCH_GOTOLINE");record("RC3_GO_UI",[(k,label(x)) for x,k in children(win) if k in ["Button","Edit"]]);edit(fields(win)[1],"3");press(win,"go","go!")
   record("RC3_SEARCH_GOTOLINE",selection())
 @stage
 def deepInc():
@@ -67,7 +68,7 @@ def deepSession():
   record("RC3_FILE_SAVESESSION",[Path(e.get("filename")).name for e in root.findall(".//File")])
  with fixture("cat"):
   picker(panel("FILE_LOADSESSION"),out);time.sleep(.4)
-  record("RC3_FILE_LOADSESSION",send(h,2031,0,0))
+  record("RC3_FILE_LOADSESSION",send(h,2031,1,0))
 @stage
 def deepMacro():
  with fixture("abcd"):

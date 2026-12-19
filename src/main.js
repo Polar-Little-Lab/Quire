@@ -91,7 +91,6 @@ import {
   Square,
   FileText,
   BookOpen,
-  ArrowRight,
   Sun,
   Moon,
   Braces,
@@ -112,7 +111,9 @@ import {
 import { encode, decode, encodings, ends } from "./codec.js";
 import { apply, formatJSON } from "./core.js";
 import { lessons, guide, sample } from "./guide.js";
+import { commandIcons } from "./commandIcons.js";
 const icons = {
+  ...commandIcons,
   new: FilePlus,
   open: FolderOpen,
   save: Save,
@@ -134,7 +135,6 @@ const icons = {
   stop: Square,
   file: FileText,
   book: BookOpen,
-  right: ArrowRight,
   sun: Sun,
   moon: Moon,
   json: Braces,
@@ -1028,7 +1028,7 @@ function syncText(d, text) {
 function detach() {
   if (link) return window.opener?.focus();
   if (current.lock || current.page || current === watching)
-    throw Error("일반 문서에서 별도 창을 열 수 있습니다.");
+    throw Error("일반 문서에서 동기화 창을 열 수 있습니다.");
   const d = current;
   if (floating?.d === d && !floating.win.closed) return floating.win.focus();
   closeFloat();
@@ -1075,7 +1075,7 @@ function tabOptions() {
     "탭 관리",
     `<div class="tabbox">
   <label class="tabsearch">${icon("find")}<input type="search" id="tabQuery" placeholder="파일 이름 검색" aria-label="파일 이름 검색"></label>
-  <div class="tabactions">${btn("pin", current.pin ? "고정 해제" : "현재 탭 고정", "marks")}${btn("popout", "별도 창에서 편집", "panel")}${btn("closeClean", "고정되지 않은 다른 저장 탭 닫기", "x")}</div>
+  <div class="tabactions">${btn("pin", current.pin ? "고정 해제" : "현재 탭 고정", "marks")}${btn("popout", "동기화 창에서 편집", "panel")}${btn("closeClean", "고정되지 않은 다른 저장 탭 닫기", "x")}</div>
   <div class="tabcount" aria-live="polite"></div><div class="tablist">${docs.map((x) => btn("jump:" + x.id, "<span>" + esc(x.name) + (x.dirty ? " •" : "") + "</span>" + (x === current ? "<small>현재 탭</small>" : ""), x.pin ? "marks" : "file", x === current ? "selected" : "", x.name)).join("")}</div></div>`,
   );
   const q = $("tabQuery"),
@@ -3193,16 +3193,10 @@ const macOps = {
   revealFile: "Finder에서 권한 확인",
 };
 const webLinks = {
-  homepage: ["Quire 홈페이지", "https://github.com/Polar-Little-Lab/Quire"],
-  sourcePage: [
-    "프로젝트 소스",
-    "https://github.com/Polar-Little-Lab/Quire/tree/main/src",
-  ],
   forum: [
     "문의와 문제 보고",
     "https://github.com/Polar-Little-Lab/Quire/issues",
   ],
-  manual: ["온라인 설명서", "https://github.com/Polar-Little-Lab/Quire#readme"],
   udlSite: [
     "사용자 언어 모음",
     "https://github.com/notepad-plus-plus/userDefinedLanguages",
@@ -3216,6 +3210,18 @@ function visit(value) {
   if (native) native.postMessage({ op: "web", value });
   else if (confirm("브라우저로 열까요?\n" + value))
     window.open(value, "_blank", "noopener,noreferrer");
+}
+function codepoints(s) {
+  let n = 0;
+  for (const ch of s) n++;
+  return n;
+}
+function documentStats(s, enc, eol, lines) {
+  const words = /[\p{L}\p{N}\p{M}_]+/gu;
+  let count = 0, bytes = null;
+  while (words.test(s)) count++;
+  try { bytes = encode(s, enc, eol).length; } catch { /* mixed EOL or unrepresentable text */ }
+  return { words: count, chars: codepoints(s) - (lines - 1), bytes };
 }
 function selectedText() {
   const r = current.state.selection.main;
@@ -3292,7 +3298,7 @@ function refData(ref) {
 }
 function macEvent(p) {
  if(p.op==="independent"){
-  if(!p.ok)throw Error("새 인스턴스를 시작하지 못했습니다. 원래 탭을 유지합니다.")
+  if(!p.ok)throw Error("독립 창을 시작하지 못했습니다. 원래 탭을 유지합니다.")
   const d=docs.find(x=>p.token===(x.token||x.page?.token))
   if(d&&p.move&&!d.dirty&&p.rev===d.rev&&watching!==d&&floating?.d!==d&&!d.page?.edit&&!saves.size)closeDoc(d,true)
   return true
@@ -3840,9 +3846,9 @@ const moreOps = {systemPanel:"파일·검색·성능 설정",incrementalFind:"�
   otherView: "다른 영역으로 이동",
   cloneOther: "다른 영역에 복제",
   switchView: "다음 영역으로 전환",
-  instanceMove:"새 인스턴스로 이동 · 저장된 파일",
-  instanceCopy:"새 인스턴스에서 열기 · 저장된 파일",
-  moveWindow: "별도 창으로 이동",
+  instanceMove:"저장한 파일을 독립 창으로 이동",
+  instanceCopy:"저장한 파일을 독립 창에서 다시 열기",
+  moveWindow: "동기화 창으로 이동",
   functionComplete:"함수 이름 자동 완성",
   typeMode: "덮어쓰기 모드",
   virtualSpace: "가상 공간 전환",
@@ -4088,7 +4094,7 @@ function settingsMenu() {
     ["tailmenu", "로그 모니터링"],
     ["map", "문서 맵"],
     ["tabOptions", "탭 관리"],
-    ["popout", "별도 창에서 편집"],
+    ["popout", "동기화 창에서 편집"],
     ["paneMenu", "분할 · 복제 · 동기화"],
     ["tree", "폴더 열기"],
     ["recovery", "세션과 복구"],
@@ -4106,13 +4112,13 @@ function settingsMenu() {
   ];
   modal(
     "모든 명령",
-    '<div class="inside choices"><input id="filter" placeholder="명령 검색" aria-label="명령 검색">' +
+    '<div class="inside choices commandList"><input id="filter" placeholder="명령 검색" aria-label="명령 검색">' +
       list
         .map(([id, n, h]) =>
           btn(
             "menu:" + id,
-            n + '<small class="end">' + (h || "") + "</small>",
-            icons[id] ? id : "right",
+            '<span>' + esc(n) + "</span>" + (h ? '<small class="end">' + h + "</small>" : ""),
+            id,
             "",
             n,
           ),
@@ -4235,6 +4241,7 @@ async function go(cmd) {
         await copyText(current.name);
         break;
       case "webSearch": {
+        if (current.state.selection.ranges.length !== 1) throw Error("웹 검색은 한 곳만 선택하세요.");
         const query = selectedText();
         if (!query || query.length > 2000)
           throw Error("검색할 내용을 2,000자 이내로 선택하세요.");
@@ -4284,11 +4291,11 @@ async function go(cmd) {
         show(
           k,
           "Quire · " + APP_VERSION,
-          note("명령행 · open -a Quire --args --file /절대/경로.txt") +
+          btn("help","가이드 및 FAQ","book") +
             note(
               "업데이트는 GitHub Releases에서 설치합니다. 네트워크 프록시는 시스템 설정을 사용합니다.",
             ) +
-            btn("debugInfo", "진단 정보") +
+            btn("debugInfo", "진단 정보", "info") +
             Object.entries(webLinks)
               .map(([id, [label]]) => btn("site:" + id, label))
               .join(""),
@@ -5700,26 +5707,17 @@ async function go(cmd) {
       }
       case "docInfo": {
         const s = doc().toString();
-        show(
-          k,
-          actions[k],
-          note(esc(current.name)) +
-            "<h4>" +
-            doc().lines.toLocaleString() +
-            "행</h4>" +
-            note(
-              [...s].length.toLocaleString() +
-                "자 · UTF-8 " +
-                new TextEncoder().encode(s).byteLength.toLocaleString() +
-                "바이트",
-            ) +
-            note(
-              current.enc +
-                " · " +
-                current.eol +
-                (current.page ? " · 현재 구간" : ""),
-            ),
-        );
+        const selected = current.state.selection.ranges.filter(r => !r.empty);
+        const summary = documentStats(s, current.enc, current.eol, doc().lines);
+        const number = n => n.toLocaleString();
+        show(k, actions[k],
+          note(esc(current.path || current.name)) +
+          "<h4>" + number(doc().lines) + "행 · " + number(summary.words) + "단어</h4>" +
+          note("줄바꿈 제외 " + number(summary.chars) + "자") +
+          note(summary.bytes == null ? "현재 인코딩과 줄바꿈을 확인하세요." : "저장 크기 " + number(summary.bytes) + "바이트") +
+          note(current.enc + " · " + current.eol + (current.page ? " · 현재 구간" : "")) +
+          note("선택 " + number(selected.length) + "곳 · " +
+            number(selected.reduce((n,r) => n + codepoints(s.slice(r.from,r.to)),0)) + "자"));
         break;
       }
       case "checksum":

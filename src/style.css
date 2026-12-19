@@ -1213,3 +1213,14 @@ dialog.appearance { width:min(540px,94vw) }
   .appearance .row button { padding-inline:6px }
 }
 
+
+.commandList { padding:0 14px 14px; scroll-padding-top:62px; scrollbar-gutter:stable }
+.commandList #filter {
+  position:sticky; top:0; z-index:1; margin:14px 0 10px;
+  box-shadow:0 -14px var(--bg),0 8px var(--bg)
+}
+.commandList button span { min-width:0; word-break:keep-all; overflow-wrap:anywhere }
+.commandList button svg { color:var(--dim); width:18px; height:18px }
+.commandList button:hover svg,.commandList button:focus-visible svg { color:var(--blue) }
+.commandList button small { color:var(--dim); white-space:nowrap }
+
