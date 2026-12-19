@@ -28,7 +28,7 @@ def cmd(h,n):
  res=c.c_size_t()
  if not user.SendMessageTimeoutW(h,273,n,0,2,4000,c.byref(res)):raise TimeoutError(n)
 ids=json.loads(Path('tests/menu.json').read_text())
-cases=json.loads(Path('cases.json').read_text())
+cases=json.loads(Path('cases.json').read_text(encoding='utf-8'))
 folder=Path("fixtures");folder.mkdir(exist_ok=True)
 for i,row in enumerate(cases):
  file=(folder/f"t{i}.txt").resolve()
