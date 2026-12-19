@@ -1,3 +1,4 @@
+import {functionList,callContext} from "./signatures.js";
 import {parseSettings,readStyles,readLanguage,writeLanguage} from "./notepadXml.js";
 import {bytePosition,columnPosition} from "./position.js";
 import {lineCommand} from "./lineCommands.js";
@@ -3593,7 +3594,7 @@ function advancedPanel() {
       note(
         "적용된 편집 환경만 JSON으로 저장합니다. 문서·경로·검색어는 포함하지 않습니다.",
       ) +
-      btn("advExport", "설정 내보내기") +
+      btn("advExport", "설정 내보내기") +check("selectImport","JSON에서 가져올 항목 직접 선택",false)+
       field(
         "설정·테마 XML 가져오기 또는 shortcuts.xml 검사",
         '<input type="file" id="advFile" accept=".json,.xml">',
@@ -3638,6 +3639,11 @@ function advancedPanel() {
         (k) => JSON.stringify(next[k]) !== JSON.stringify(options[k]),
       );
       if (!diffs.length) return toast("현재 설정과 같습니다.");
+      if($("selectImport")?.checked){
+        const labels={menu:"문맥 메뉴",indent:"들여쓰기",tokens:"토큰 스타일",colors:"구문 색상",pairs:"괄호 닫기",tags:"태그",selection:"선택 강조",brackets:"괄호 강조",margin:"여백",ruler:"기준선",languagePairs:"언어별 괄호"}
+        modal("가져올 항목 선택",'<div class="inside">'+diffs.map(k=>check("imp_"+k,labels[k]||k,false)+note(esc(JSON.stringify(options[k])+" → "+JSON.stringify(next[k])))).join("")+action("importSelected","선택한 설정 적용")+'</div>')
+        $("modal").selectedOptions={next,diffs};return
+      }
       if (
         confirm(
           "변경할 항목\n" +
@@ -3820,6 +3826,7 @@ const moreOps = {systemPanel:"파일·검색·성능 설정",incrementalFind:"�
   cloneOther: "다른 영역에 복제",
   switchView: "다음 영역으로 전환",
   moveWindow: "별도 창으로 이동",
+  functionComplete:"함수 이름 자동 완성",
   typeMode: "덮어쓰기 모드",
   virtualSpace: "가상 공간 전환",
   callTip: "함수 매개변수 힌트",
@@ -3942,21 +3949,9 @@ function insertText(text) {
 function showHints(offset = 0) {
   const pos = current.state.selection.main.head,
     context = doc().sliceString(Math.max(0, pos - 240), pos);
-  const name =
-    context.match(/([\p{L}_$][\w$]*)\s*\([^()]*$/u)?.[1] ||
-    context.match(/[\w$]+$/)?.[0];
-  if (!name) throw Error("함수명이나 여는 괄호 뒤에서 실행하세요.");
-  const sigs = new Set();
-  for (let i = 1; i <= doc().lines && sigs.size < 200; i++) {
-    const l = doc().line(i).text.slice(0, 500).trim();
-    if (
-      l.includes(name + "(") &&
-      /\([^()]*\)/.test(l) &&
-      !l.startsWith(name + "(")
-    )
-      sigs.add(l.slice(0, l.lastIndexOf(")") + 1));
-  }
-  const list = [...sigs];
+  const name=callContext(context)
+  if(!name)throw Error("함수명이나 여는 괄호 뒤에서 실행하세요.")
+  const list=functionList(current.lang,doc(),name).filter(x=>x.split("(")[0].toLowerCase()===name.toLowerCase())
   if (!list.length) throw Error("현재 문서에서 함수 선언을 찾지 못했습니다.");
   const index = ((offset % list.length) + list.length) % list.length;
   show(
@@ -4223,7 +4218,9 @@ async function go(cmd) {
           "https://search.naver.com/search.naver?query=",
           "https://duckduckgo.com/?q=",
         ];
-        visit(sites[get("searchSite", 0)] + encodeURIComponent(query));
+        const url=sites[get("searchSite", 0)] + encodeURIComponent(query)
+        if(native&&!confirm("다음 내용을 "+new URL(url).hostname+"에서 검색할까요?\\n"+query))break
+        visit(url);
         break;
       }
       case "searchSite":
@@ -4429,6 +4426,12 @@ async function go(cmd) {
         const limit=$("backupCount").valueAsNumber
         if(!Number.isInteger(limit)||limit<0||limit>500)throw Error("0~500 사이의 정수를 입력하세요.")
         native?.postMessage({op:"backupsLimit",limit});break
+      }
+      case "importSelected":{
+        const {next,diffs}=$("modal").selectedOptions
+        const merged={...options}
+        for(const k of diffs)if($("imp_"+k).checked)merged[k]=next[k]
+        hide();applyOptions(merged);break
       }
       case "advanced":
         hide();
@@ -5803,6 +5806,21 @@ async function go(cmd) {
         });
         break;
 
+      case "functionComplete":{
+        const m=current.state.selection.main
+        const prefix=doc().sliceString(Math.max(0,m.head-180),m.head).match(/[\p{L}\p{N}_$]*$/u)[0]
+        const list=functionList(current.lang,doc(),prefix)
+        if(!list.length){toast("일치하는 함수가 없습니다.");break}
+        filteredTools("functions","함수 이름 자동 완성",list.map((s,i)=>btn("insertFunction:"+i,esc(s))).join(""))
+        $("drawer").func={d:current,rev:current.rev,list,from:m.head-prefix.length,to:m.head}
+        break
+      }
+      case "insertFunction":{
+        const x=$("drawer").func
+        if(!x||x.d!==current||x.rev!==current.rev)throw Error("다시 함수를 선택하세요.")
+        change({from:x.from,to:x.to,insert:x.list[+arg].split("(")[0]})
+        closeDrawer();v().focus();break
+      }
       case "complete":
         v().focus();
         startCompletion(v());

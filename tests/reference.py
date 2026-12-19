@@ -454,3 +454,35 @@ def saveVariants():
    if out.exists():record(op,[out.read_text(),path.read_text(),out.name in title(h)])
    else:print("PROBE_ERROR",op,[title(x) for x in dialogs()],flush=True)
 
+
+@stage
+def apiFixtures():
+ for ext,prefix,name in [("cpp","prin","printf"),("py","pri","print"),("php","strl","strlen")]:
+  with fixture(prefix,ext):
+   sel(len(prefix),len(prefix));run("EDIT_AUTOCOMPLETE");record("API_"+ext,bool(sci(2102)))
+  with fixture(name+"(",ext):
+   sel(len(name)+1,len(name)+1)
+   for op in ["EDIT_FUNCCALLTIP","EDIT_FUNCCALLTIP_NEXT","EDIT_FUNCCALLTIP_PREVIOUS"]:
+    run(op);record(op+"_"+ext,bool(sci(2202)))
+@stage
+def windowModes():
+ for key in ["VIEW_POSTIT","VIEW_DISTRACTIONFREE","VIEW_ALWAYSONTOP"]:
+  with fixture("alpha"):
+   user.GetWindowLongW.argtypes=[w.HWND,c.c_int]
+   def visible():
+    return [bool(user.GetWindowLongW(h,-20)&8),bool(user.GetMenu(h)),bool(user.GetWindowLongW(h,-16)&0xc00000),[k for x,k in children(h) if k in ["ToolbarWindow32","SysTabControl32","msctls_statusbar32"]]]
+   states=[visible()]
+   for _ in range(2):
+    post(key);time.sleep(.25);states.append(visible())
+   record(key+"_UI",states)
+@stage
+def pathComplete():
+ with fixture(str(folder)+"\\exa"):
+  sel(sci(2006),sci(2006));run("EDIT_AUTOCOMPLETE_PATH");record("EDIT_AUTOCOMPLETE_PATH",bool(sci(2102)))
+@stage
+def userLanguages():
+ with fixture("abc"):
+  before=children(h)
+  post("LANG_USER_DLG");time.sleep(.45)
+  record("LANG_USER_DLG",[k for x,k in children(h) if (x,k) not in before][:50]+[title(d) for d in dialogs()])
+
