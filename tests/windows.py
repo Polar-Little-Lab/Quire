@@ -36,8 +36,7 @@ for i,row in enumerate(cases):
  proc=subprocess.Popen([str(Path("npp/notepad++.exe").resolve()),"-multiInst","-nosession","-noPlugin",str(file)])
  try:
   h=window(proc,file.name)
-  cmd(h,42007)
-  cmd(h,ids[row["id"]])
+  for op in row.get("ops",["IDM_EDIT_SELECTALL",row["id"]]):cmd(h,ids[op])
   cmd(h,41006)
   text=file.read_bytes().hex() if row.get("hex") else file.read_text(encoding="utf-8-sig")
   row.update(npp=text,match=text==row["quire"])
