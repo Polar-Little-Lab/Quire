@@ -157,7 +157,9 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: Extended-comparison
-          path: dist/extended-comparison.json
+          path: |
+            dist/extended-comparison.json
+            dist/rc3-comparison.json
           if-no-files-found: error
   publish:
     needs: [build, notarize, parity, extended]

@@ -791,5 +791,74 @@ window.audit = async () => {
     states.push(Number(modeOverwrite));
   }
   result.E19 = [...states, text()];
+  const deep = {};
+  for (const [key,op,needle] of [
+    ["SEARCH_FIND","find","cat"],
+    ["SEARCH_REPLACE","replace","cat"],
+    ["SEARCH_FINDINCREMENT","incrementalFind","dog"],
+    ["SEARCH_MARK","markSearch","cat"],
+  ]) {
+    resetTabs([["example.txt","cat dog cat"]]);
+    query = { find:"",replace:"",rx:false,exact:true,wrap:true };
+    await go(op);
+    $("needle").value = needle;
+    $("substitute").value = "fox";
+    $("needle").oninput();
+    if (op === "markSearch") {
+      await go("markDefault:all");
+      await go("copyColor:6");
+      deep[key] = messages.at(-1).text;
+    } else if (op === "replace") {
+      await go("all");
+      deep[key] = text();
+    } else {
+      if (op === "find") {
+        await go("next");
+      } else {
+        for (let i=0;i<100 && !selection()[0][1];i++) await wait(20);
+      }
+      deep[key] = selection();
+    }
+    await go("endfind");
+  }
+  resetTabs([["example.txt","aaa\nbbb\nccc"]]);
+  await go("goto");
+  $("jumpLine").value = "3";
+  await go("jumpNow");
+  deep.SEARCH_GOTOLINE = selection();
+  resetTabs([["example.txt","A~Z"]]);
+  await go("rangeChar");
+  $("rangeStart").value = $("rangeEnd").value = "7E";
+  await go("rangeFind");
+  await go("resultJump:0");
+  deep.SEARCH_FINDCHARINRANGE = selection();
+  await go("endfind");
+  resetTabs([["example.txt","abc\nxyz"]]);
+  await go("docInfo");
+  deep.VIEW_SUMMARY = $("drawer").innerText.match(/\d+/g).slice(0,4).map(Number);
+  resetTabs([["example.txt","cat"],["other.txt","dog"]]);
+  await go("exportSession");
+  const session = JSON.parse(messages.at(-1).data);
+  deep.FILE_SAVESESSION = session.docs.map(d=>d.name);
+  resetTabs([["example.txt","cat"]]);
+  appendSession(validateSession(session));
+  deep.FILE_LOADSESSION = docs.length;
+  deep.C04 = decode(new Uint8Array([239,187,191,104,101,108,108,111])).text;
+  deep.P05 = current.state.tabSize;
+  resetTabs([["example.txt","abcd"]]);
+  await go("record");
+  v().dispatch({changes:{from:0,insert:"x"},selection:{anchor:1},userEvent:"input.type"});
+  await go("record");
+  $("times").value = "3";
+  await go("macroPlay");
+  deep.MACRO_RUNMULTIMACRODLG = text();
+  resetTabs([["example.txt","cat dog cat"],["other.txt","dog cat"]]);
+  query = {find:"cat",replace:"fox",exact:true,rx:false};
+  await go("folder");
+  $("scope").selectedIndex = 0;
+  await go("review");
+  await go("batch");
+  deep.S10 = docs.map(d=>d.state.doc.toString());
+  result.deep = deep;
   return result;
 };

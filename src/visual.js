@@ -116,10 +116,16 @@ export function foldLevel(view, level, open) {
     ends = [];
   if (doc.lines > 150000) throw Error("단계별 접기는 15만 행까지 지원합니다.");
   ensureSyntaxTree(s, doc.length, 250);
+  // A parser update can change the inferred end between fold and unfold.
+  // Unfold the stored decoration, including its original end position.
+  const stored = new Map();
+  if (open) foldedRanges(s).between(0, doc.length, (from,to) => {
+    stored.set(doc.lineAt(from).number, {from,to});
+  });
   for (let i = 1; i <= doc.lines; i++) {
     const l = doc.line(i);
     while (ends.length && ends.at(-1) <= l.from) ends.pop();
-    const range = foldable(s, l.from, l.to);
+    const range = stored.get(i) || foldable(s, l.from, l.to);
     if (!range || range.to <= l.to) continue;
     ends.push(range.to);
     if (!level || ends.length === level)

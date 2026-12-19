@@ -5081,7 +5081,9 @@ async function go(cmd) {
       case "exportSession":
         exportSession();
         break;
+      case "appendSession":
       case "importSession":
+        $("sessionFile").dataset.mode = k;
         $("sessionFile").click();
         break;
       case "editPage": {
@@ -6886,7 +6888,8 @@ function recovery() {
       recent.map((r, i) => btn("recent:" + i, esc(r.name), "file")).join("") +
       btn("prevSnapshot", "직전 복구본 보기", "undo") +
       btn("exportSession", "세션 파일 내보내기", "save") +
-      btn("importSession", "세션 파일 열기", "open") +
+      btn("appendSession", "세션 문서를 새 탭으로 추가", "plus") +
+      btn("importSession", "세션으로 창 전체 복원", "open") +
       (native
         ? "<h4>저장 전 백업</h4>" +
           select(
@@ -6983,15 +6986,44 @@ function validateSession(s) {
   s.recent = recent;
   return s;
 }
+function appendSession(session) {
+  if (docs.length + session.docs.length > 512)
+    throw Error("세션을 합치면 문서 512개를 초과합니다.");
+  const before = docs.length;
+  try {
+    for (const r of session.docs) {
+      make(r.name, r.text, {
+        lang:r.lang, enc:r.enc, eol:r.eol, dirty:true, restored:true,
+        pin:!!r.pin, lock:!!r.lock, cursor:r.cursor, marks:r.marks,
+      });
+    }
+  } catch (e) {
+    docs.splice(before);
+    throw e;
+  }
+  activeLeaf().tabs.push(...docs.slice(before).map(d => d.id));
+  closeDrawer();
+  switchTo(docs[before]);
+  schedule();
+}
 $("sessionFile").onchange = async (e) => {
+  const append = e.target.dataset.mode === "appendSession";
+  delete e.target.dataset.mode;
   const file = e.target.files[0];
   e.target.value = "";
   if (!file) return;
   try {
     const s = validateSession(JSON.parse(await file.text()));
+    if (append) {
+      if (confirm("현재 탭을 유지하고 문서 " + s.docs.length + "개를 사본으로 추가할까요?")) appendSession(s);
+      return;
+    }
+    if (saves.size || watching || floating)
+      throw Error("먼저 변경 내용을 저장하고 로그 추적과 동기화 창을 닫아 주세요. 현재 작업을 유지하려면 세션 문서를 새 탭으로 추가하세요.");
     if (
       !confirm(
-        "현재 창을 불러온 세션으로 교체할까요? 미저장 문서는 먼저 별도로 저장하세요.",
+        "현재 창을 불러온 세션으로 교체할까요?" +
+        (docs.some(d=>d.dirty) ? "\n저장하지 않은 변경 내용이 사라집니다. 기존 문서를 유지하려면 취소한 뒤 새 탭으로 추가하세요." : ""),
       )
     )
       return;

@@ -36,7 +36,7 @@ def deepFind(key):
    for d in dialogs():
     if d!=win and title(d): 
      for x,cls in children(d):
-      if cls=="Button" and (label(x).lower()=="yes" or user.GetDlgCtrlID(x)==6):user.PostMessageW(x,245,0,0)
+      if cls=="Button" and (label(x).lower() in ("yes","ok") or user.GetDlgCtrlID(x)==6):user.PostMessageW(x,245,0,0)
    time.sleep(.3)
    if key=="S10":
     values=[]
@@ -74,7 +74,11 @@ def deepMacro():
  with fixture("abcd"):
   run("MACRO_STARTRECORDINGMACRO");send(editor,258,ord("x"));run("MACRO_STOPRECORDINGMACRO")
   win=panel("MACRO_RUNMULTIMACRODLG")
-  record("RC3_MACRO_UI",[(k,label(x)) for x,k in children(win) if k in ["Button","Edit"]]);edit(fields(win)[0],"3");press(win,"run");time.sleep(.5);record("RC3_MACRO_RUNMULTIMACRODLG",body())
+  record("RC3_MACRO_UI",[(k,label(x)) for x,k in children(win) if k in ["Button","Edit"]]);radio=next(x for x,k in children(win) if k=="Button" and label(x)=="Run")
+  send(radio,245);time.sleep(.1)
+  edit(fields(win)[0],"3")
+  assert label(fields(win)[0])=="3" and send(radio,240)==1
+  press(win,"run");time.sleep(.5);record("RC3_MACRO_RUNMULTIMACRODLG",body())
 @stage
 def deepChars():
  with fixture("A~Z"):
