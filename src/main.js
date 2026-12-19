@@ -1,3 +1,5 @@
+import {deleteCharForward} from "@codemirror/commands"
+import {visualMarks,revealRange,foldLevel,hideLines} from "./visual.js"
 import { cmds, algorithms, checksum, occurrences } from "./commands.js";
 import { highlightWhitespace } from "@codemirror/view";
 import { validatePlugin, newer, sample as samplePlugin } from "./plugins.js";
@@ -416,7 +418,17 @@ const highlights = StateField.define({
 function config(d) {
   return [
     pref.nums ? lineNumbers() : [],
-    bookmarks,
+    bookmarks,visualMarks(pref,d),
+    EditorState.tabSize.of(pref.indentSize||4),
+    EditorView.inputHandler.of((view,from,to,text)=>{
+      if(view.composing||view.state.readOnly||from!==to||view.state.selection.ranges.length>1||(!modeOverwrite&&!virtualCount)||text.includes("\n"))return false
+      const end=view.state.doc.lineAt(from).to
+      const insert=" ".repeat(virtualCount)+text
+      virtualCount=0
+      let next=from
+      if(modeOverwrite){for(const ch of text)if(next<end)next+=view.state.doc.sliceString(next,next+2).codePointAt(0)>65535?2:1}
+      view.dispatch({changes:{from,to:next,insert},selection:{anchor:from+insert.length},userEvent:"input.type"});return true
+    }),
     paintField,
     pref.spaces ? highlightWhitespace() : [],
     foldGutter(),
@@ -520,6 +532,7 @@ function init(d, text) {
               });
             }
           }
+        if(u.docChanged)historyEdit(d,u);if(u.selectionSet||u.docChanged)virtualCount=0;
         mirror(d, u);
         if (
           u.docChanged ||
@@ -680,7 +693,7 @@ function mount() {
         selection: { anchor: Math.min(state.doc.length, node.cursor) },
       }).state;
     if (i === focus || !views.some((x) => x.d === d)) d.state = state;
-    const view = new EditorView({ state, parent: $("host" + i) });
+    const view = new EditorView({ state, parent: $("host" + i) });if(node.size&&!syncZoom)view.dom.style.setProperty("--size",node.size+"px");
     views.push({ d, node, view });
     const num = $("pane" + i).querySelector(".paging input");
     if (num)
@@ -703,11 +716,11 @@ function mount() {
         if (stick) pending = 0;
         status();
       }
-      if (linked && i === focus && !syncFrame) {
+      if ((linked||syncX) && i === focus && !syncFrame) {
         syncFrame = true;
         requestAnimationFrame(() => {
           for (const o of views)
-            if (o.view !== view) o.view.scrollDOM.scrollTop = el.scrollTop;
+            if(o.view!==view){if(linked)o.view.scrollDOM.scrollTop=el.scrollTop;if(syncX)o.view.scrollDOM.scrollLeft=el.scrollLeft;}
           syncFrame = false;
         });
       }
@@ -1067,6 +1080,7 @@ function drawMap(d) {
 }
 
 function tabs() {
+ if(current)recency=[current.id,...recency.filter(x=>x!==current.id&&byID(x))];
   schedule();
   const item = (d, active, side = false) =>
     `<div draggable="true" data-doc="${d.id}" class="tab ${d.color >= 0 && d.color < 5 ? "paint" + d.color : ""} ${active ? "chosen" : ""}">${btn("tab:" + d.id, esc(d.name) + (d.lock ? " · 읽기 전용" : ""), d.pin ? "marks" : side ? "file" : "", "filename", d.name)}${d.dirty ? '<i class="dirty"></i>' : ""}${btn("close:" + d.id, "", "x", "tiny", "닫기")}</div>`;
@@ -1126,7 +1140,7 @@ function status() {
       storeError ? "warn" : "",
       storeError || "세션과 복구",
     ) +
-    btn("language", current.lang, "code") +
+    (modeOverwrite||virtual?btn("typeMode",(modeOverwrite?"OVR":"INS")+(virtual?" +"+virtualCount:"")):"")+btn("language", current.lang, "code") +
     (current.large ? "경량 모드" : "") +
     (record ? btn("record", "기록 중 · " + ops.length, "stop", "record") : "") +
     (watching
@@ -1195,8 +1209,7 @@ system.onchange = look;
 function gotoLine(n) {
   if (!n) return;
   const pos = doc().line(Math.max(1, Math.min(doc().lines, +n || 1))).from;
-  v().dispatch({ selection: { anchor: pos }, scrollIntoView: true });
-  v().focus();
+  revealRange(v(),pos);
 }
 function show(id, name, body, help = "") {
   drawer = id;
@@ -1465,10 +1478,7 @@ async function nextHit(dir) {
     if (dir < 0) hit = (hit + hits.length - 1) % hits.length;
   } else hit = (hit + dir + hits.length) % hits.length;
   let h = hits[hit];
-  v().dispatch({
-    selection: { anchor: h.from, head: h.to },
-    scrollIntoView: true,
-  });
+  revealRange(v(),h.from,h.to);
   $("count").textContent = hit + 1 + " / " + hits.length;
 }
 function col() {
@@ -1788,7 +1798,7 @@ function settings() {
 
 async function readFile(file) {
   if (file.size > 33554432) throw Error(file.name + " · 32 MiB 한도 초과");
-  const bytes = new Uint8Array(await file.arrayBuffer());
+  const bytes = file.ref?await refData(file.ref):new Uint8Array(await file.arrayBuffer());
   const { text, ...fmt } = decode(bytes);
   return { name: file.name, text, bytes, file, ...fmt };
 }
@@ -1903,6 +1913,7 @@ window.quireReceive = (p) => {
     waiting.push(p);
     return;
   }
+  try{if(macEvent(p))return}catch(err){error(err);return}
   if (p.op === "toolResult") {
     toolOutput = p.output;
     if ($("toolOutput")) $("toolOutput").textContent = toolOutput;
@@ -1914,7 +1925,7 @@ window.quireReceive = (p) => {
     return;
   }
   if (p.op === "large") {
-    largeOpen({ token: p.token, size: p.size, name: p.name })
+    largeOpen({ token: p.token, size: p.size, name: p.name,path:p.path,modified:p.modified })
       .then((d) => switchTo(d))
       .catch(error);
     return;
@@ -1975,7 +1986,7 @@ window.quireReceive = (p) => {
     if (p.op === "open") {
       const bytes = un64(p.data);
       switchTo(
-        addFile({ name: p.name, bytes, token: p.token, ...decode(bytes) }),
+        addFile({ name: p.name,path:p.path,modified:p.modified,bytes, token: p.token, ...decode(bytes) }),
       );
     }
     if (p.op === "largeSaved") {
@@ -1996,7 +2007,7 @@ window.quireReceive = (p) => {
           return;
         }
         if (queueSave.length) queueMicrotask(saveFollowing);
-        a.d.name = p.name;
+        a.d.name = p.name;a.d.path=p.path;a.d.modified=p.modified;
         a.d.token = p.token;
         a.d.changedDuringTail = false;
         a.d.bytes = a.bytes;
@@ -2094,7 +2105,7 @@ async function review() {
       failed++;
       continue;
     }
-    const external = item instanceof File;
+    const external = item instanceof File||!!item.ref;
     size += external ? item.size : item.state.doc.length * 2;
     if (size > 67108864 || found.length >= 100)
       throw Error(
@@ -2904,6 +2915,140 @@ function saveFollowing() {
   }
 }
 
+const clipJobs=new Map()
+const macOps={
+ workspace:"이 파일의 폴더를 작업 공간으로",terminal:"Terminal에서 폴더 열기",powershell:"PowerShell에서 폴더 열기",viewer:"기본 앱으로 보기",renameFile:"파일 이름 변경",trashFile:"휴지통으로 이동",filePath:"전체 경로 복사",parentPath:"상위 폴더 경로 복사",allPaths:"열린 파일 경로 모두 복사",selectedOpen:"선택한 경로의 파일 열기",selectedShow:"선택 경로 Finder 표시",firefox:"Firefox에서 보기",chrome:"Chrome에서 보기",edge:"Edge에서 보기",safari:"Safari에서 보기",udlFolder:"사용자 언어 폴더",quit:"Quire 종료",printText:"인쇄",mini:"작은 창",revealFile:"Finder에서 권한 확인"
+}
+const webLinks={homepage:["Quire 홈페이지","https://github.com/Polar-Little-Lab/Quire"],sourcePage:["프로젝트 소스","https://github.com/Polar-Little-Lab/Quire/tree/main/src"],forum:["문의와 문제 보고","https://github.com/Polar-Little-Lab/Quire/issues"],manual:["온라인 설명서","https://github.com/Polar-Little-Lab/Quire#readme"],udlSite:["사용자 언어 모음","https://github.com/notepad-plus-plus/userDefinedLanguages"],updatePage:["업데이트 확인","https://github.com/Polar-Little-Lab/Quire/releases/latest"]}
+function visit(value){
+ if(native)native.postMessage({op:"web",value})
+ else if(confirm("브라우저로 열까요?\n"+value))window.open(value,"_blank","noopener,noreferrer")
+}
+function selectedText(){
+ const r=current.state.selection.main;return current.state.sliceDoc(r.from,r.to)
+}
+function clipJob(){
+ const id=++taskSerial
+ clipJobs.set(id,{d:current,rev:current.rev,r:current.state.selection.main})
+ setTimeout(()=>clipJobs.delete(id),30000)
+ return id
+}
+function finishClip(p){
+ const job=clipJobs.get(p.id);clipJobs.delete(p.id)
+ if(!job||current!==job.d||job.rev!==current.rev)throw Error("문서가 변경되었습니다.")
+ let text=p.text??""
+ if(p.mode==="marks"){
+ const lines=current.state.field(marks).map(pos=>doc().lineAt(pos))
+ change(lines.map(l=>({from:l.from,to:l.to,insert:text})));return
+ }
+ if(p.mode==="binary"){
+ if(!p.data)throw Error("바이너리 클립보드가 아닙니다.")
+ const bytes=un64(p.data)
+ text=decode(bytes,current.enc).text
+ const check=encode(text,current.enc,current.eol)
+ if(bytes.length!==check.length||!check.every((x,i)=>x===bytes[i]))throw Error("현재 형식에서 원본 바이트를 보존할 수 없습니다.")
+ }
+ change({from:job.r.from,to:job.r.to,insert:p.mode==="cut"?"":text})
+}
+async function pasteContent(mode){
+ const id=clipJob()
+ if(native){native.postMessage({op:"readClip",id,mode});return}
+ if(mode==="binary")return finishClip({id,mode,data:window.quireBytes})
+ if(mode==="text"||mode==="marks")return finishClip({id,mode,text:await navigator.clipboard.readText()})
+ for(const item of await navigator.clipboard.read()){
+ const type=item.types.find(x=>x.endsWith("/"+mode))
+ if(type){finishClip({id,mode,text:await(await item.getType(type)).text()});return}
+ }
+ throw Error("클립보드에 해당 형식이 없습니다.")
+}
+function refData(ref){
+ const id=++taskSerial
+ return new Promise((resolve,reject)=>{
+ const t=setTimeout(()=>{ranges.delete(id);reject(Error("읽기 시간 초과"))},30000)
+ ranges.set(id,msg=>{clearTimeout(t);ranges.delete(id);msg.error?reject(Error(msg.error)):resolve(un64(msg.data))})
+ native.postMessage({op:"refRead",token:ref,id})
+ })
+}
+function macEvent(p){
+ if(p.op==="clip"){finishClip(p);return true}
+ if(p.op==="workspace"){
+ folderFiles=p.items;pref.side=true;openedBranches.clear();look();toast("작업 공간 "+folderFiles.length+"개 · 최대 3,000개");return true
+ }
+ if(["renamed","trashed"].includes(p.op)){
+ const d=docs.find(x=>x.token===p.token)
+ if(d){if(p.op==="renamed"){d.name=p.name;d.path=p.path}else{delete d.token;delete d.path;d.dirty=true;toast("휴지통으로 이동했습니다. 탭에는 사본이 남습니다.")}
+ d.rev++;tabs();refreshFloat(d)}
+ return true
+ }
+ return false
+}
+function macAction(op){
+ if(!native)throw Error("Mac 앱에서 실행하세요.")
+ if(current===watching||saves.size)throw Error("추적이나 저장이 끝난 뒤 사용하세요.")
+ const msg={op,token:current.token||current.page?.token||"",value:selectedText(),tokens:docs.map(x=>x.token||x.page?.token).filter(Boolean)}
+ if(op==="renameFile"){msg.value=prompt("새 파일 이름",current.name);if(!msg.value)return}
+ if(["viewer","firefox","chrome","safari","edge"].includes(op)&&current.dirty)throw Error("디스크 파일을 먼저 저장하세요.")
+ if(["printText","mini","revealFile"].includes(op))return go(op)
+ native.postMessage(msg)
+}
+
+
+const moreOps={clipboardPanel:"클립보드 형식",nameCopy:"파일 이름 복사",webSearch:"선택 영역 웹 검색",searchSite:"웹 검색 엔진",nativePanel:"파일과 시스템",support:"정보 · 진단 · 업데이트",
+ results:"검색 결과 목록",resultNextHit:"다음 검색 결과",resultPrevHit:"이전 검색 결과",selNext:"선택값 찾아 다음으로",selPrev:"선택값 찾아 이전으로",volatileNext:"선택값 임시 검색 · 다음",volatilePrev:"선택값 임시 검색 · 이전",rangeChar:"문자 범위 찾기",changedNext:"다음 수정 위치",changedPrev:"이전 수정 위치",changedClear:"수정 위치 기록 지우기",copyPaint:"색상 표시 복사",copyFound:"검색 일치 복사",cutMarks:"북마크 행 잘라내기",pasteMarks:"북마크 행 붙여넣기",
+ switches:"공백·개행·들여쓰기 표시",folds:"단계별 접기 · 행 숨김",focusMode:"집중 모드",syncOptions:"분할 창 동기화",orderTabs:"창 정렬 및 최근 탭",recentTab:"직전 탭으로",otherView:"다른 영역으로 이동",cloneOther:"다른 영역에 복제",switchView:"다음 영역으로 전환",moveWindow:"별도 창으로 이동",typeMode:"덮어쓰기 모드",virtualSpace:"가상 공간 전환",callTip:"함수 매개변수 힌트",pathHint:"경로 자동 완성",charPanel:"문자표",stamp:"사용자 날짜와 시간",stampLong:"긴 날짜와 시간",startSelect:"선택 시작 · 종료",startColumn:"직사각 선택 시작 · 종료",toggleComment2:"주석 전환",eolLF:"개행 변환 · LF",eolCR:"개행 변환 · CR",eolCRLF:"개행 변환 · CRLF"
+}
+let beforeSelect,recency=[],changeList=new WeakMap(),syncX=false,syncZoom=true,modeOverwrite=false,virtual=false,virtualCount=0
+function historyEdit(d,u){
+ const arr=(changeList.get(d)||[]).map(n=>u.changes.mapPos(n,1))
+ u.changes.iterChangedRanges((a,b,c,e)=>{if(arr.length<5000)arr.unshift(c)})
+ changeList.set(d,[...new Set(arr)].slice(0,500))
+}
+function sortOpen(key){
+ const [col,dir]=key.split("-")
+ const val=d=>({name:d.name,path:d.path||d.file?.webkitRelativePath||d.name,ext:d.name.split(".").pop(),size:d.page?.size??d.bytes?.length??d.state.doc.length,date:d.modified||d.file?.lastModified||0})[col]
+ const cmp=(a,b)=>typeof val(a)==="string"?val(a).localeCompare(val(b),undefined,{numeric:true}):val(a)-val(b)
+ docs.sort((a,b)=>cmp(a,b)*(dir==="up"?1:-1))
+ for(const node of leaves())node.tabs.sort((a,b)=>docs.indexOf(byID(a))-docs.indexOf(byID(b)))
+ tabs();orderPanel()
+}
+function orderPanel(){
+ show("orderTabs","창 정렬",Object.entries({name:"파일명",path:"경로",ext:"확장자",size:"크기",date:"수정일"}).map(([id,name])=>'<div class="row"><b>'+name+'</b>'+btn("order:"+id+"-up","오름차순","","end")+btn("order:"+id+"-down","내림차순")+'</div>').join("")+note("경로·수정일 정보가 없는 문서는 파일명과 기본값으로 정렬합니다. 고정 탭은 먼저 표시됩니다.")+docs.map(d=>btn("tab:"+d.id,esc(d.name),"file")).join(""))
+}
+function switchPanel(){
+ show("switches","표시 기호",Object.entries({spaces:"공백·탭",eol:"개행",npc:"제어 문자",unicode:"보이지 않는 유니코드",indent:"들여쓰기 안내선",wrapMark:"자동 줄바꿈 표시",urls:"링크 밑줄"}).map(([id,name])=>btn("flip:"+id,name,pref[id]?"check":"")).join("")+btn("flip:all","모두 표시 전환")+btn("wrap","자동 줄바꿈"))
+}
+function copyText(text){
+ if(!text)throw Error("복사할 내용이 없습니다.")
+ if(native){native.postMessage({op:"textCopy",text});return Promise.resolve()}
+ return navigator.clipboard.writeText(text)
+}
+function insertText(text){
+ const {from,to}=current.state.selection.main
+ change({from,to,insert:text});v().focus()
+}
+function showHints(offset=0){
+ const pos=current.state.selection.main.head,context=doc().sliceString(Math.max(0,pos-240),pos)
+ const name=context.match(/([\p{L}_$][\w$]*)\s*\([^()]*$/u)?.[1]||context.match(/[\w$]+$/)?.[0]
+ if(!name)throw Error("함수명이나 여는 괄호 뒤에서 실행하세요.")
+ const sigs=new Set()
+ for(let i=1;i<=doc().lines&&sigs.size<200;i++){
+ const l=doc().line(i).text.slice(0,500).trim()
+ if(l.includes(name+"(")&&/\([^()]*\)/.test(l)&&!l.startsWith(name+"("))sigs.add(l.slice(0,l.lastIndexOf(")")+1))
+ }
+ const list=[...sigs]
+ if(!list.length)throw Error("현재 문서에서 함수 선언을 찾지 못했습니다.")
+ const index=(offset%list.length+list.length)%list.length
+ show("tips","함수 매개변수",'<pre class="output">'+esc(list[index])+'</pre><div class="row">'+btn("hint:"+(index-1),"이전")+esc((index+1)+" / "+list.length)+btn("hint:"+(index+1),"다음")+'</div>')
+}
+function resultPanel(){
+ const data=hits.slice(0,500)
+ show("results","검색 결과",note(hits.length+"건 · 앞 500건 표시")+btn("prev","이전 결과")+btn("next","다음 결과")+data.map((x,i)=>{const l=doc().lineAt(x.from);return btn("hit:"+i,l.number+"　"+esc(l.text.slice(0,120)),"find")}).join(""))
+}
+function formatStamp(fmt){
+ const n=new Date()
+ return fmt.replace(/YYYY|MM|DD|HH|mm|ss/g,k=>String(({YYYY:n.getFullYear(),MM:n.getMonth()+1,DD:n.getDate(),HH:n.getHours(),mm:n.getMinutes(),ss:n.getSeconds()})[k]).padStart(2,"0"))
+}
+
 function settingsMenu() {
   const list = [
     ["new", "새 문서", "⌘N"],
@@ -2940,7 +3085,7 @@ function settingsMenu() {
     ["settings", "설정", "⌘,"],
     ["help", "가이드 · FAQ"],
     ["demo", "연습용 파일 열기"],
-    ...Object.entries(actions),
+    ...Object.entries(actions), ...Object.entries(moreOps),
     ...Object.entries(cmds).map(([id, [label]]) => [id, label]),
   ];
   modal(
@@ -2994,7 +3139,7 @@ async function go(cmd) {
       ].includes(k)
     )
       throw Error("대용량 문서는 읽기 전용입니다.");
-    if (Object.hasOwn(cmds, k)) {
+    if (Object.hasOwn(cmds, k)) {if(current.lock&&k.startsWith("EDIT_")&&k!=="EDIT_SELECTALL")throw Error("읽기 전용입니다.");
       cmds[k][1](v());
       v().focus();
       return;
@@ -3007,6 +3152,140 @@ async function go(cmd) {
     )
       throw Error("읽기 전용입니다.");
     switch (k) {
+case "clipboardPanel":
+ show(k,"클립보드 형식",note("바이너리는 현재 인코딩으로 왕복 가능한 선택 영역만 다룹니다. 브라우저는 바이너리 사본을 이 창에서만 보관합니다.")+Object.entries({copyText:"복사",cutText:"잘라내기",pasteText:"붙여넣기",deleteText:"선택 삭제",pasteHTML:"HTML 소스 붙여넣기",pasteRTF:"RTF 소스 붙여넣기",copyBinary:"바이너리 복사",cutBinary:"바이너리 잘라내기",pasteBinary:"바이너리 붙여넣기"}).map(([id,n])=>btn(id,n)).join(""));break
+case "pasteHTML":case "pasteRTF":case "pasteBinary":case "pasteText":await pasteContent(k.slice(5).toLowerCase());break
+case "copyText":case "cutText":case "copyBinary":case "cutBinary":case "deleteText":{
+ const s=selectedText()
+ if(!s){if(k==="deleteText")deleteCharForward(v());else throw Error("먼저 텍스트를 선택하세요.");break}
+ const cut=k.startsWith("cut"),id=clipJob()
+ if(k.endsWith("Binary")){
+ const data=b64(encode(s,current.enc,current.eol))
+ if(native){native.postMessage({op:"writeBinary",data,cut,id});break}
+ window.quireBytes=data
+ }else if(k!=="deleteText")await copyText(s)
+ if(cut||k==="deleteText")finishClip({mode:"cut",id});break
+}
+case "nameCopy":await copyText(current.name);break
+case "webSearch":{
+ const query=selectedText()
+ if(!query||query.length>2000)throw Error("검색할 내용을 2,000자 이내로 선택하세요.")
+ const sites=["https://www.google.com/search?q=","https://search.naver.com/search.naver?query=","https://duckduckgo.com/?q="]
+ visit(sites[get("searchSite",0)]+encodeURIComponent(query));break
+}
+case "searchSite":show(k,"웹 검색 엔진",field("선택한 내용을 전송할 사이트",select("webSite",["Google","Naver","DuckDuckGo"],["Google","Naver","DuckDuckGo"][get("searchSite",0)]))+note("전송할 내용과 주소를 확인한 뒤에만 브라우저가 열립니다."));$("webSite").onchange=e=>set("searchSite",e.target.selectedIndex);break
+case "nativePanel":show(k,"파일과 시스템",Object.entries(macOps).map(([id,label])=>btn("nativeOp:"+id,label)).join(""));break
+case "nativeOp":macAction(arg);break
+case "support":show(k,"Quire · "+APP_VERSION,note("명령행 · open -a Quire --args --file /절대/경로.txt")+note("업데이트는 GitHub Releases에서 설치합니다. 네트워크 프록시는 시스템 설정을 사용합니다.")+btn("debugInfo","진단 정보")+Object.entries(webLinks).map(([id,[label]])=>btn("site:"+id,label)).join(""));break
+case "site":visit(webLinks[arg][1]);break
+case "debugInfo":modal("진단 정보",'<pre class="output">'+esc(["Quire "+APP_VERSION,navigator.userAgent,"문서 수 "+docs.length,"언어 모드 "+Object.keys(langs).length,"인코딩 "+encodings.length,"확장 "+installed.length,"자동 복구 "+auto,"네이티브 "+!!native].join("\n"))+"</pre>");break
+
+
+case "orderTabs":show("sort","창 정렬",Object.entries({name:"이름",path:"경로",ext:"확장자",size:"크기",date:"날짜"}).map(([k,v])=>'<div class="row"><b>'+v+'</b>'+btn("order:"+k+"-up","오름차순","","end")+btn("order:"+k+"-down","내림차순")+'</div>').join("")+btn("recentTab","직전 탭")+docs.map(x=>btn("tab:"+x.id,esc(x.name),"file")).join(""));break
+case "recentTab":switchTo(byID(recency.find(id=>byID(id)&&id!==current.id)));break
+case "eolLF":case "eolCRLF":case "eolCR":
+ if(current.lock||current.page||current===watching)throw Error("일반 편집 문서에서 사용하세요.")
+ current.eol=k.slice(3);current.rev++;current.dirty=true;tabs();status();break
+case "typeMode":modeOverwrite=!modeOverwrite;status();break
+case "virtualSpace":virtual=!virtual;virtualCount=0;status();break
+case "toggleComment2":toggleComment(v());break
+case "stampLong":insertText(new Date().toLocaleString("ko-KR",{dateStyle:"full",timeStyle:"long"}));break
+case "stamp":{const fmt=prompt("날짜 형식",get("dateFmt","YYYY-MM-DD HH:mm:ss"));if(fmt){set("dateFmt",fmt);insertText(formatStamp(fmt))}break}
+case "startSelect":case "startColumn":{
+ const end=current.state.selection.main.head
+ if(beforeSelect?.d!==current||beforeSelect.rev!==current.rev){beforeSelect={d:current,rev:current.rev,pos:end};toast("시작점을 저장했습니다. 끝에서 다시 실행하세요.");break}
+ const start=beforeSelect.pos;beforeSelect=null
+ if(k==="startSelect")v().dispatch({selection:{anchor:start,head:end}})
+ else{
+ const a=doc().lineAt(start),b=doc().lineAt(end),ranges=[]
+ for(let i=Math.min(a.number,b.number);i<=Math.max(a.number,b.number);i++){const row=doc().line(i);ranges.push(EditorSelection.range(Math.min(row.to,row.from+start-a.from),Math.min(row.to,row.from+end-b.from)))}
+ v().dispatch({selection:EditorSelection.create(ranges)})
+ }
+ v().focus();break
+}
+case "switches":switchPanel();break
+case "flip":{
+ if(arg==="all")for(const name of ["spaces","npc","eol","unicode"])pref[name]=!pref.all
+ if(arg==="all")pref.all=!pref.all;else pref[arg]=!pref[arg]
+ look();switchPanel();break
+}
+case "folds":show("folds","단계별 접기",btn("hideLines","선택 행 숨기기")+btn("VIEW_UNFOLDALL","모두 펼치기")+Array.from({length:8},(_,i)=>'<div class="row"><b>'+(i+1)+'단계</b>'+btn("foldDepth:"+(i+1),"접기","","end")+btn("expandDepth:"+(i+1),"펼치기")+'</div>').join(""));break
+case "foldDepth":case "expandDepth":foldLevel(v(),Number(arg),k==="expandDepth");break
+case "hideLines":hideLines(v());break
+case "focusMode":document.body.classList.toggle("quietMode");closeDrawer();v().focus();break
+case "syncOptions":show("sync","분할 창 동기화",btn("syncY","세로 스크롤",linked?"check":"")+btn("syncX","가로 스크롤",syncX?"check":"")+btn("syncZoom","글자 확대",syncZoom?"check":""));break
+case "syncX":case "syncY":case "syncZoom":
+ if(k==="syncX")syncX=!syncX;else if(k==="syncY")linked=!linked;else {syncZoom=!syncZoom;if(syncZoom){for(const n of leaves())delete n.size;mount()}}
+ go("syncOptions");break
+case "switchView":activate((focus+1)%views.length);v().focus();break
+case "cloneOther":case "otherView":{
+ const target=leaves()[(focus+1)%views.length]
+ if(current.page)throw Error("일반 문서만 이동하거나 복제할 수 있습니다.")
+ if(views.length===1&&activeLeaf().tabs.length===1&&k==="otherView")newDoc(),switchTo(byID(recency[1]))
+ splitAt(current,target,views.length===1?"right":"center",k==="cloneOther");break
+}
+case "moveWindow":{const old=current;detach();if(floating?.d===old){const other=docs.find(x=>x!==old)||make("제목 없음 "+(seq+1));switchTo(other);floating.win.focus()}break}
+case "callTip":case "hint":showHints(+arg||0);break
+case "pathHint":{
+ const files=[...new Set([...folderFiles.map(x=>x.webkitRelativePath||x.name),...docs.map(x=>x.path||x.name)])]
+ const m=current.state.selection.main,word=doc().sliceString(Math.max(0,m.from-400),m.from).match(/[^\s"'()<>]*$/)[0]
+ const list=files.filter(x=>x.toLowerCase().includes(word.toLowerCase()))
+ filteredTools("paths","경로 자동 완성",list.map((x,i)=>btn("pickPath:"+i,esc(x),"file")).join("")||note("일치하는 파일이 없습니다. 먼저 폴더를 여세요."))
+ $("drawer").paths={list,from:m.from-word.length,to:m.to,d:current,rev:current.rev};break
+}
+case "pickPath":{const p=$("drawer").paths;if(p.d===current&&current.rev===p.rev)change({from:p.from,to:p.to,insert:p.list[arg]});closeDrawer();v().focus();break}
+case "selNext":case "selPrev":case "volatileNext":case "volatilePrev":{
+ const m=current.state.selection.main,r=m.empty?current.state.wordAt(m.head):m
+ if(!r)throw Error("단어나 구절을 먼저 선택하세요.")
+ const find=current.state.sliceDoc(r.from,r.to),dir=k.endsWith("Next")?1:-1
+ if(k.startsWith("sel")){query={...query,find,rx:false};findBar();resetSearch()}
+ const arr=occurrences(doc().toString(),find,query.exact,false)
+ if(dir<0)arr.reverse()
+ const x=arr.find(x=>dir>0?x.from>=r.to:x.to<=r.from)||arr[0]
+ if(x)revealRange(v(),x.from,x.to);break
+}
+case "results":case "resultNextHit":case "resultPrevHit":{
+ if(!searchOpen)findBar()
+ if(!query.find)throw Error("찾을 내용을 입력한 뒤 실행하세요.")
+ if(k==="results"){if(await search())resultPanel();else toast("일치하는 내용이 없습니다.")}
+ else await nextHit(k==="resultNextHit"?1:-1)
+ break
+}
+case "hit":{const h=hits[arg];if(h){hit=Number(arg);revealRange(v(),h.from,h.to)}break}
+case "rangeChar":show("chars","문자 범위 찾기",field("시작 · 16진수",'<input id="rangeStart" value="0080">')+field("끝 · 16진수",'<input id="rangeEnd" value="10FFFF">')+btn("rangeFind","검색"));break
+case "rangeFind":{
+ const a=$("rangeStart").value,b=$("rangeEnd").value
+ if(![a,b].every(x=>/^[a-f0-9]{1,6}$/i.test(x))||parseInt(a,16)>parseInt(b,16)||parseInt(b,16)>1114111)throw Error("범위를 확인하세요.")
+ query={...query,find:"[\\u{"+a+"}-\\u{"+b+"}]",rx:true,exact:true};findBar();resetSearch();await go("results");break
+}
+case "charPanel":case "charBlock":{
+ const page=Math.max(0,Math.min(4351,Number(arg)||0))
+ show("chars","문자표",field("유니코드 · 16진수",'<input id="codePoint" value="'+(page*256).toString(16)+'">')+btn("charPage","영역 이동")+'<div class="row">'+btn("charBlock:"+(page-1),"이전")+btn("charBlock:"+(page+1),"다음")+'</div><div class="charGrid">'+Array.from({length:256},(_,i)=>{const n=page*256+i;return n<32||n>=55296&&n<=57343?"":btn("insertChar:"+n,esc(String.fromCodePoint(n)),"","","U+"+n.toString(16).toUpperCase())}).join("")+'</div>');break
+}
+case "charPage":go("charBlock:"+Math.floor(parseInt($("codePoint").value,16)/256));break
+case "insertChar":insertText(String.fromCodePoint(+arg));break
+case "changedNext":case "changedPrev":case "changedClear":{
+ if(k==="changedClear"){changeList.delete(current);break}
+ const pos=current.state.selection.main.head,arr=[...(changeList.get(current)||[])].sort((a,b)=>a-b)
+ if(!arr.length)throw Error("수정 기록이 없습니다.")
+ if(k==="changedPrev")arr.reverse()
+ revealRange(v(),arr.find(n=>k==="changedNext"?n>pos:n<pos)??arr[0]);break
+}
+case "copyPaint":show("copyPaint","표시 영역 복사",[...colorNames,"모든 색상"].map((name,i)=>btn("copyColor:"+i,name+" 복사","","paint"+i)).join(""));break
+case "copyColor":case "copyFound":{
+ const ranges=[]
+ if(k==="copyFound")ranges.push(...hits)
+ else current.state.field(paintField).between(0,doc().length,(from,to,mark)=>{if(+arg===5||+arg===mark.spec.color)ranges.push({from,to})})
+ await copyText(ranges.sort((a,b)=>a.from-b.from).map(x=>current.state.sliceDoc(x.from,x.to)).join("\n"));break
+}
+case "cutMarks":case "pasteMarks":{
+ const lines=current.state.field(marks).map(n=>doc().lineAt(n))
+ if(!lines.length)throw Error("북마크한 행이 없습니다.")
+ if(k==="cutMarks"){const state=current.state;await copyText(lines.map(l=>l.text).join("\n"));if(state.doc===doc())await go("delmarks")}
+ else await pasteContent("marks")
+ break
+}
+
       case "tabOptions":
         tabOptions();
         break;
@@ -3070,7 +3349,7 @@ async function go(cmd) {
         const f = folderFiles[+arg],
           prev = docs.find((x) => x.file === f || x.page?.file === f);
         if (prev) switchTo(prev);
-        else await opened([f]);
+        else if(f.ref)native.postMessage({op:"refOpen",token:f.ref});else await opened([f]);
         break;
       }
       case "recovery":
@@ -3624,6 +3903,7 @@ async function go(cmd) {
       case "zoomIn":
       case "zoomOut":
       case "zoomReset":
+        if(!syncZoom){const n=activeLeaf();n.size=k==="zoomReset"?defaults(pref.theme).size:Math.min(40,Math.max(9,(n.size||Number(pref.size))+(k==="zoomIn"?1:-1)));mount();break}
         pref.size =
           k === "zoomReset"
             ? defaults(pref.theme).size
@@ -4184,6 +4464,16 @@ document.addEventListener(
         hide();
       }
       return;
+    }
+    if(key==="escape"&&document.body.classList.contains("quietMode")){document.body.classList.remove("quietMode");return}
+    if(e.target.closest(".cm-content")&&!mod&&!e.altKey&&!e.shiftKey){
+      if(key==="insert"){e.preventDefault();go("typeMode");return}
+      if(virtual){
+       const m=current.state.selection.main
+       if(m.empty&&m.head===doc().lineAt(m.head).to&&(key==="arrowright"||virtualCount&&(key==="arrowleft"||key==="backspace"))){
+        e.preventDefault();e.stopPropagation();virtualCount=Math.max(0,Math.min(10000,virtualCount+(key==="arrowright"?1:-1)));status();return
+       }
+      }
     }
     const customOp = Object.keys(keyCommands).find(
       (id) => shortcuts[id] === chord(e),
@@ -5051,7 +5341,7 @@ function savePages(d, as, copy) {
 }
 async function largeOpen(source) {
   const original = await readPage(source, 0);
-  return make(source.name, original.text, {
+  return make(source.name, original.text, {path:source.path,modified:source.modified,
     page: {
       ...source,
       n: 0,

@@ -1100,3 +1100,4 @@ button:disabled {
 .paint4 {
   background-color: #29c0eb44 !important;
 }
+.symbolMark{font:10px system-ui;color:var(--dim);background:var(--bar);padding:1px 3px;margin-left:3px;border-radius:3px}.indentGuide{box-shadow:inset 1px 0 var(--line)}.wrapGuide{border-left:2px dotted var(--blue)}.quireUrl{text-decoration:underline;color:var(--blue)}.quietMode #nav,.quietMode #tools,.quietMode #files,.quietMode .tabs,.quietMode #status{display:none!important}.quietMode .cm-content{max-width:88ch;margin:auto}#drawer .charGrid{display:grid;grid-template-columns:repeat(8,1fr)}.charGrid button{padding:2px;min-width:0}.compactList{display:flex;flex-direction:column;gap:4px}.compactList button{width:100%;text-align:left;justify-content:flex-start}.compactList small{margin-left:auto}.form input,.form textarea,.form select{min-width:0;max-width:100%}

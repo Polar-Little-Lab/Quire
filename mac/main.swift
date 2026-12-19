@@ -162,6 +162,11 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMess
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         guard webView === web else {return}
         ready = true
+        let args=CommandLine.arguments
+        if let index=args.firstIndex(of:"--file"),args.indices.contains(index+1){
+            let input=URL(fileURLWithPath:args[index+1])
+            if !queue.contains(input){queue.append(input)}
+        }
         queue.forEach(openURL)
         queue.removeAll()
     }
@@ -239,7 +244,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMess
                     let stamp=try fingerprint(url)
                     DispatchQueue.main.async { [self] in
                         largeFiles[id]=url;stamps[id]=stamp
-                        send(["op":"large","name":url.lastPathComponent,"token":id,"size":size])
+                        send(["op":"large","path":url.path,"modified":Int(((try? url.resourceValues(forKeys:[.contentModificationDateKey]))?.contentModificationDate?.timeIntervalSince1970 ?? 0)*1000),"name":url.lastPathComponent,"token":id,"size":size])
                     }
                     return
                 }
@@ -250,7 +255,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMess
                 let str=bytes.base64EncodedString()
                 DispatchQueue.main.async { [self] in
                     files[token]=h; tails[token]=tail
-                    send(["op":"open","name":url.lastPathComponent,"token":token,"data":str])
+                    send(["op":"open","path":url.path,"modified":Int(((try? url.resourceValues(forKeys:[.contentModificationDateKey]))?.contentModificationDate?.timeIntervalSince1970 ?? 0)*1000),"name":url.lastPathComponent,"token":token,"data":str])
                 }
             } catch { DispatchQueue.main.async { [self] in send(["op":"open","error":error.localizedDescription]) } }
         }
@@ -284,7 +289,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMess
                 let updated=Handle(url:url,digest:SHA256.hash(data:data))
                 DispatchQueue.main.async { [self] in
                     saving=false;files[token]=updated;tails[token]=newTail
-                    send(["op":"saved","token":token,"name":url.lastPathComponent,"id":id])
+                    send(["op":"saved","token":token,"path":url.path,"modified":Int(((try? url.resourceValues(forKeys:[.contentModificationDateKey]))?.contentModificationDate?.timeIntervalSince1970 ?? 0)*1000),"name":url.lastPathComponent,"id":id])
                 }
             } catch { DispatchQueue.main.async { [self] in saving=false;send(["op":"cancel","id":id,"error":error.localizedDescription]) } }
         }
@@ -376,6 +381,116 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMess
         return menu
     }
 
+    private var workspaceFiles=[String:URL]()
+    private func special(_ op:String,_ p:[String:Any]) {
+        let token=p["token"] as? String ?? ""
+        let url=files[token]?.url ?? largeFiles[token] ?? workspaceFiles[token]
+        let paste=NSPasteboard.general
+        let binary=NSPasteboard.PasteboardType("local.quire.bytes")
+        func errorMessage(_ s:String){send(["op":"nativeError","error":s])}
+        func copy(_ text:String){paste.clearContents();paste.setString(text,forType:.string)}
+        do {
+            switch op {
+            case "textCopy":if let s=p["text"] as? String {copy(s)}
+            case "readClip":
+                let mode=p["mode"] as? String ?? "text"
+                let type:NSPasteboard.PasteboardType=mode=="rtf" ? .rtf : mode=="html" ? .html : .string
+                var result:[String:Any]=["op":"clip","id":p["id"] ?? 0,"mode":mode]
+                if mode=="binary",let data=paste.data(forType:binary) ?? paste.data(forType:NSPasteboard.PasteboardType("public.data")) {
+                    result["data"]=data.base64EncodedString()
+                } else if let raw=paste.string(forType:type) ?? paste.data(forType:type).flatMap({String(data:$0,encoding:.utf8)}) {result["text"]=raw}
+                else {errorMessage("클립보드에 해당 형식이 없습니다.");return}
+                send(result)
+            case "writeBinary":
+                guard let base=p["data"] as? String, let data=Data(base64Encoded:base) else {throw FileIssue.unreadable}
+                paste.clearContents()
+                guard paste.setData(data,forType:binary) else {throw FileIssue.unreadable}
+                if p["cut"] as? Bool == true {send(["op":"clip","id":p["id"] ?? 0,"mode":"cut"])}
+            case "saveConfig":
+                guard let raw=p["json"] as? String else {return}
+                let panel=NSSavePanel();panel.nameFieldStringValue="Quire-settings.json"
+                if panel.runModal() == .OK,let target=panel.url {try Data(raw.utf8).write(to:target,options:.atomic)}
+            case "udlFolder":
+                let dir=try FileManager.default.url(for:.applicationSupportDirectory,in:.userDomainMask,appropriateFor:nil,create:true).appendingPathComponent("Quire/Languages")
+                try FileManager.default.createDirectory(at:dir,withIntermediateDirectories:true)
+                NSWorkspace.shared.open(dir)
+            case "quit":NSApp.terminate(nil)
+            case "allPaths":
+                let tokens=p["tokens"] as? [String] ?? []
+                copy(tokens.compactMap { files[$0]?.url.path ?? largeFiles[$0]?.path }.joined(separator:"\n"))
+            case "selectedOpen","selectedShow":
+                guard let name=p["value"] as? String,!name.isEmpty else {throw FileIssue.unreadable}
+                let target=URL(fileURLWithPath:(name as NSString).expandingTildeInPath,relativeTo:url?.deletingLastPathComponent()).standardizedFileURL
+                guard FileManager.default.fileExists(atPath:target.path) else {throw FileIssue.unreadable}
+                if op=="selectedShow"{NSWorkspace.shared.activateFileViewerSelecting([target])}
+                else if confirm("선택 경로를 열까요?\n"+target.path){openURL(target)}
+            case "web":
+                guard let raw=p["value"] as? String,let target=URL(string:raw),target.scheme=="https",let host=target.host else {throw FileIssue.unreadable}
+                if confirm("브라우저에서 "+host+"을 열까요?\n"+raw){NSWorkspace.shared.open(target)}
+            default:
+                guard let file=url else {errorMessage("Mac에서 연 파일 또는 저장한 문서가 필요합니다.");return}
+                let dir=file.deletingLastPathComponent()
+                switch op {
+                case "filePath":copy(file.path)
+                case "parentPath":copy(dir.path)
+                case "workspace":
+                    guard confirm("이 폴더의 파일 목록을 읽을까요?\n"+dir.path) else {return}
+                    io.async { [self] in
+                        var rows=[[String:Any]](),refs=[String:URL]()
+                        if let entries=FileManager.default.enumerator(at:dir,includingPropertiesForKeys:[.isRegularFileKey,.isSymbolicLinkKey,.fileSizeKey],options:[.skipsHiddenFiles,.skipsPackageDescendants]){
+                            for case let item as URL in entries {
+                                guard let props=try? item.resourceValues(forKeys:[.isRegularFileKey,.isSymbolicLinkKey,.fileSizeKey]),props.isRegularFile==true,props.isSymbolicLink != true else {continue}
+                                let key=UUID().uuidString;refs[key]=item
+                                rows.append(["ref":key,"name":item.lastPathComponent,"size":props.fileSize ?? 0,"webkitRelativePath":String(item.path.dropFirst(dir.path.count+1))])
+                                if rows.count>=3000 {break}
+                            }
+                        }
+                        let output=rows,lookup=refs
+                        DispatchQueue.main.async { [self] in workspaceFiles.merge(lookup){_,v in v};send(["op":"workspace","items":output]) }
+                    }
+                case "refOpen":openURL(file)
+                case "refRead":
+                    guard let id=p["id"] as? Int else {return}
+                    io.async { [self] in
+                        do {
+                            let data=try readDocument(file)
+                            let encoded=data.base64EncodedString()
+                            DispatchQueue.main.async { [self] in send(["op":"range","id":id,"data":encoded]) }
+                        }catch{DispatchQueue.main.async { [self] in send(["op":"range","id":id,"error":error.localizedDescription]) }}
+                    }
+                case "renameFile","trashFile":
+                    guard !saving,let handle=files[token],try SHA256.hash(data:readDocument(file))==handle.digest else {throw FileIssue.changed}
+                    if op=="trashFile" {
+                        guard confirm("다음 파일을 휴지통으로 옮길까요?\n"+file.path) else {return}
+                        try FileManager.default.trashItem(at:file,resultingItemURL:nil)
+                        files[token]=nil;tails[token]=nil
+                        send(["op":"trashed","token":token])
+                    }else{
+                        guard let name=p["value"] as? String,!name.isEmpty,!name.contains("/"),name != ".",name != ".." else {throw FileIssue.unreadable}
+                        let target=dir.appendingPathComponent(name)
+                        guard confirm("이름을 변경할까요?\n"+file.path+"\n→ "+target.lastPathComponent) else {return}
+                        try FileManager.default.moveItem(at:file,to:target)
+                        files[token]=Handle(url:target,digest:handle.digest)
+                        send(["op":"renamed","token":token,"path":target.path,"name":target.lastPathComponent])
+                    }
+                case "viewer":
+                    guard confirm("기본 앱에서 열까요?\n"+file.path) else {return}
+                    NSWorkspace.shared.open(file)
+                default:
+                    let apps=["terminal":"com.apple.Terminal","powershell":"com.microsoft.PowerShell","firefox":"org.mozilla.firefox","chrome":"com.google.Chrome","edge":"com.microsoft.edgemac","safari":"com.apple.Safari"]
+                    guard let bundle=apps[op],let app=NSWorkspace.shared.urlForApplication(withBundleIdentifier:bundle) else {errorMessage("해당 앱을 찾지 못했습니다. Mac 도구에서 직접 선택하세요.");return}
+                    let target=op=="terminal" || op=="powershell" ? dir:file
+                    if confirm(app.lastPathComponent+"에서 열까요?\n"+target.path) {
+                        NSWorkspace.shared.open([target],withApplicationAt:app,configuration:NSWorkspace.OpenConfiguration()){_,err in
+                            if let err=err{DispatchQueue.main.async{errorMessage(err.localizedDescription)}}
+                        }
+                    }
+                }
+            }
+        }catch{errorMessage(error.localizedDescription)}
+    }
+
+
     func userContentController(_ userContentController:WKUserContentController,didReceive message:WKScriptMessage) {
         guard message.frameInfo.isMainFrame,let p=message.body as? [String:Any],let op=p["op"] as? String else {return}
         switch op {
@@ -385,6 +500,9 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMess
         case "pluginFolder","runTool","stopTool","openWith","revealFile","topmost","mini","printText":
             guard message.webView===web else {return}
             nativeTool(op,p)
+        case "workspace","refOpen","refRead","textCopy","readClip","writeBinary","udlFolder","quit","allPaths","filePath","parentPath","selectedOpen","selectedShow","web","renameFile","trashFile","viewer","terminal","powershell","firefox","chrome","edge","safari","saveConfig":
+            guard message.webView===web else {return}
+            special(op,p)
         case "reload":
             guard let old=p["token"] as? String,let url=files[old]?.url,let id=p["id"] as? Int,let rev=p["rev"] as? Int else {return}
             io.async { [self] in

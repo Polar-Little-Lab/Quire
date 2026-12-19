@@ -14,6 +14,7 @@ async function bundle(file, define = {}) {
   ).outputFiles[0].text;
 }
 const script = await bundle("src/main.js", {
+  APP_VERSION:JSON.stringify(JSON.parse(fs.readFileSync("package.json")).version),
   STREAM_SOURCE: JSON.stringify(await bundle("src/stream.js")),
   WORKER_SOURCE: JSON.stringify(await bundle("src/worker.js")),
 });
