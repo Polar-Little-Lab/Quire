@@ -3222,6 +3222,14 @@ function refData(ref) {
   });
 }
 function macEvent(p) {
+ if(p.op==="diskHistory"){
+  const panel=$("diskHistory")
+  if(panel){
+    panel.paths=p.paths
+    panel.innerHTML=note("켜면 Mac에 최근 원본 경로를 최대 20개까지 평문으로 기록합니다. 끄면 경로 기록을 지웁니다.")+btn("toggleDisk",p.enabled?"경로 기록 끄기":"최근 경로 기록 켜기")+(p.paths.length?btn("clearDisk","경로 목록 비우기"):"")+p.paths.map((path,i)=>btn("openDisk:"+i,esc(path),"file")).join("")
+  }
+  return true
+ }
  if(p.op==="directoryInfo"){
   if($("folderStatus")){$("folderStatus").innerHTML=note("기본 폴더 · "+esc(p.start))+note("백업 위치 · "+esc(p.backup));$("backupCount").value=p.count}
   return true
@@ -4934,9 +4942,13 @@ async function go(cmd) {
         if ($("modal").open) hide();
         mergePane(activeLeaf());
         break;
+      case "removeRoot":
+        folderFiles=[];openedBranches.clear();look()
+        if(drawer==="workspaceTree"){closeDrawer();go("workspaceTree")}
+        break
       case "workspaceTree":
         if(drawer==="workspaceTree")closeDrawer()
-        else show("workspaceTree","파일 탐색기",btn("tree","폴더 열기","open")+(native?btn("nativeOp:workspace","현재 파일의 폴더"):"")+explorer())
+        else show("workspaceTree","파일 탐색기",btn("tree","폴더 열기","open")+(native?btn("nativeOp:workspace","현재 파일의 폴더"):"")+(folderFiles.length?btn("removeRoot","폴더 목록에서 제거"):"")+explorer())
         break
       case "tree":
         folderMode = "tree";
@@ -4953,6 +4965,14 @@ async function go(cmd) {
       case "recovery":
         recovery();
         break;
+      case "clearDisk":case "toggleDisk":native?.postMessage({op:k});break
+      case "openDisk":{
+        const path=$("diskHistory").paths[+arg]
+        const opened=docs.find(d=>d.path===path)
+        if(opened)switchTo(opened)
+        else native?.postMessage({op:k,index:+arg,path})
+        break
+      }
       case "recentClear":case "recentToggle":{
         if(k==="recentToggle")set("recentEnabled",!get("recentEnabled",true))
         if(k==="recentClear"||!get("recentEnabled",true))recent=[]
@@ -6818,6 +6838,7 @@ function recovery() {
             : "자동 복구가 꺼져 있습니다. ") +
           " 추적 중이거나 대용량으로 연 문서는 제외됩니다. 복원한 탭은 사본으로 저장합니다.",
       ) +
+      (native?'<hr><h4>최근 파일 열기</h4><div id="diskHistory"></div>':"")+
       "<hr><h4>최근 문서 사본</h4>" +
       btn("recentToggle",get("recentEnabled",true)?"최근 사본 기록 끄기":"최근 사본 기록 켜기")+btn("recentClear","최근 사본 비우기")+note("닫은 탭의 사본만 관리합니다. 세션 복구본 및 원본 파일은 변경하지 않습니다.")+
       recent.map((r, i) => btn("recent:" + i, esc(r.name), "file")).join("") +
@@ -6838,6 +6859,7 @@ function recovery() {
       ),
     "세션과 분할",
   );
+  native?.postMessage({op:"diskHistory"})
   if ($("backupMode"))
     $("backupMode").onchange = (e) => set("backup", e.target.value);
 }

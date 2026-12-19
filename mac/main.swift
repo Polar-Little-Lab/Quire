@@ -274,6 +274,40 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMess
     private func send(_ obj:[String:Any]){
         web.callAsyncJavaScript("window.quireReceive(payload)", arguments:["payload":obj], in:nil, in:.page, completionHandler:nil)
     }
+    private let recentKey="recentDiskPaths"
+    private func rememberDisk(_ url:URL) {
+        let prefs=UserDefaults.standard
+        guard prefs.bool(forKey:"rememberDisk") else {return}
+        let others=(prefs.stringArray(forKey:recentKey) ?? []).filter{$0 != url.path}
+        prefs.set([url.path]+Array(others.prefix(19)),forKey:recentKey)
+    }
+    private func diskHistory(_ op:String,_ p:[String:Any]){
+        let prefs=UserDefaults.standard
+        if op=="toggleDisk" {prefs.set(!prefs.bool(forKey:"rememberDisk"),forKey:"rememberDisk")}
+        let enabled=prefs.bool(forKey:"rememberDisk")
+        if !enabled || op=="clearDisk" {prefs.removeObject(forKey:recentKey)}
+        var paths=prefs.stringArray(forKey:recentKey) ?? []
+        if op=="openDisk",let id=p["index"] as? Int,paths.indices.contains(id),paths[id]==p["path"] as? String {
+            let url=URL(fileURLWithPath:paths[id])
+            if FileManager.default.isReadableFile(atPath:url.path){openURL(url);return}
+            if confirm("파일을 찾을 수 없습니다. 최근 파일 목록에서만 제거할까요?"){
+                paths.remove(at:id);prefs.set(paths,forKey:recentKey)
+            }
+        }
+        send(["op":"diskHistory","enabled":enabled,"paths":paths])
+    }
+    private func backupBeforeSave(_ bytes:Data,_ url:URL,_ mode:String?) throws {
+        do {try backup(bytes,url,mode)}
+        catch {
+            let message="백업을 만들 수 없습니다.\n"+url.lastPathComponent+"\n"+error.localizedDescription+"\n이번 한 번만 백업 없이 덮어쓸까요?"
+            let proceed=DispatchQueue.main.sync { () -> Bool in
+                let alert=NSAlert();alert.messageText=message
+                alert.addButton(withTitle:"저장 취소");alert.addButton(withTitle:"백업 없이 저장")
+                return alert.runModal() == .alertSecondButtonReturn
+            }
+            if !proceed {throw error}
+        }
+    }
     private func openURL(_ url:URL) {
         io.async { [self] in
             do {
@@ -283,7 +317,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMess
                     let id=UUID().uuidString
                     let stamp=try fingerprint(url)
                     DispatchQueue.main.async { [self] in
-                        largeFiles[id]=url;stamps[id]=stamp
+                        largeFiles[id]=url;stamps[id]=stamp;rememberDisk(url)
                         send(["op":"large","path":url.path,"modified":Int(((try? url.resourceValues(forKeys:[.contentModificationDateKey]))?.contentModificationDate?.timeIntervalSince1970 ?? 0)*1000),"name":url.lastPathComponent,"token":id,"size":size])
                     }
                     return
@@ -294,7 +328,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMess
                 let token=UUID().uuidString
                 let str=bytes.base64EncodedString()
                 DispatchQueue.main.async { [self] in
-                    files[token]=h; tails[token]=tail
+                    files[token]=h; tails[token]=tail;rememberDisk(url)
                     send(["op":"open","path":url.path,"modified":Int(((try? url.resourceValues(forKeys:[.contentModificationDateKey]))?.contentModificationDate?.timeIntervalSince1970 ?? 0)*1000),"name":url.lastPathComponent,"token":token,"data":str])
                 }
             } catch { DispatchQueue.main.async { [self] in send(["op":"open","error":error.localizedDescription]) } }
@@ -319,16 +353,18 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMess
                 guard let data=Data(base64Encoded:raw) else {throw FileIssue.unreadable}
                 if let h=handle {
                     guard let disk=try? readDocument(url),SHA256.hash(data:disk)==h.digest else {throw FileIssue.changed}
-                    try backup(disk,url,p["backup"] as? String)
+                    try backupBeforeSave(disk,url,p["backup"] as? String)
                     guard SHA256.hash(data:try readDocument(url))==h.digest else {throw FileIssue.changed}
                 } else if FileManager.default.fileExists(atPath:url.path) {
-                    try backup(try readDocument(url),url,p["backup"] as? String)
+                    let original=try readDocument(url)
+                    try backupBeforeSave(original,url,p["backup"] as? String)
+                    guard try readDocument(url)==original else {throw FileIssue.changed}
                 }
                 try data.write(to:url,options:.atomic)
                 let newTail=try tailState(url,data)
                 let updated=Handle(url:url,digest:SHA256.hash(data:data))
                 DispatchQueue.main.async { [self] in
-                    saving=false;files[token]=updated;tails[token]=newTail
+                    saving=false;files[token]=updated;tails[token]=newTail;rememberDisk(url)
                     send(["op":"saved","token":token,"path":url.path,"modified":Int(((try? url.resourceValues(forKeys:[.contentModificationDateKey]))?.contentModificationDate?.timeIntervalSince1970 ?? 0)*1000),"name":url.lastPathComponent,"id":id])
                 }
             } catch { DispatchQueue.main.async { [self] in saving=false;send(["op":"cancel","id":id,"error":error.localizedDescription]) } }
@@ -584,6 +620,9 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMess
         case "open":
             let panel=NSOpenPanel();panel.allowsMultipleSelection=true;panel.directoryURL=userFolder("startFolder")
             if panel.runModal() == .OK {panel.urls.forEach(openURL)}
+        case "diskHistory","openDisk","toggleDisk","clearDisk":
+            guard message.webView===web else {return}
+            diskHistory(op,p)
         case "pluginFolder","runTool","stopTool","openWith","revealFile","topmost","mini","printText":
             guard message.webView===web else {return}
             nativeTool(op,p)
