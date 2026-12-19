@@ -840,6 +840,7 @@ function activate(i) {
 }
 function switchTo(d, split = false) {
   if (!d) return;
+  if (floating?.d===d)floating.moved=false
   if (split) return splitAt(d, activeLeaf(), "right", true);
   const node =
     leaves().find((n) => n.tabs.includes(d.id) && n === activeLeaf()) ||
@@ -950,23 +951,44 @@ function closeDoc(d, all = false) {
     mount();
     return;
   }
-  if (d.dirty && !confirm("“" + d.name + "”의 미저장 변경을 버리고 닫을까요?"))
+  if(!all&&floating?.d===d&&!floating.win.closed){
+    moveToFloat(d);return
+  }
+  if (d.dirty && d!==linkedDoc && !confirm("“" + d.name + "”의 미저장 변경을 버리고 닫을까요?"))
     return;
   if (floating?.d === d) closeFloat();
   if (watching === d) stopTail();
   if (!d.dirty && !d.page && !d.changedDuringTail) remember(d);
   docs = docs.filter((x) => x !== d);
+  const token=d.token||d.page?.token
+  if(token&&!docs.some(x=>(x.token||x.page?.token)===token))native?.postMessage({op:"releaseDocument",token})
   root = prune(root);
   if (!root) root = leaf(docs[0] || make("제목 없음 " + (seq + 1)));
   closeDrawer();
   resetSearch();
   mount();
 }
-let floating = null;
+let floating = null,windowMode="",alwaysAbove=false;
+function changeWindowMode(mode){
+  windowMode=mode===windowMode?"":mode
+  document.body.classList.toggle("quietMode",windowMode==="focusMode")
+  document.body.classList.toggle("miniMode",windowMode==="mini")
+  native?.postMessage({op:"displayMode",mode:windowMode,above:alwaysAbove})
+  closeDrawer();v().focus()
+  if(windowMode)toast("Esc 키로 이전 창으로 돌아갑니다.")
+}
+function moveToFloat(d){
+  const f=floating
+  if(!f||f.d!==d||f.win.closed)return
+  if(current===d)switchTo(docs.find(x=>x!==d)||make("제목 없음 "+(seq+1)))
+  f.moved=true
+  tabs();f.win.focus()
+}
 function closeFloat() {
   const x = floating;
   floating = null;
   if (x && !x.win.closed) x.win.close();
+  if(x?.moved&&views.length)tabs()
 }
 function refreshFloat(d) {
   if (link && linkedDoc === d && !syncing) link.write(d.state.doc.toString());
@@ -1012,6 +1034,16 @@ function detach() {
   const w = window.open("", "_blank", "popup,width=980,height=720");
   if (!w) throw Error("팝업을 허용하세요.");
   floating = { d, win: w };
+  const observer=setInterval(()=>{
+    if(floating?.win!==w){clearInterval(observer);return}
+    if(w.closed){
+      clearInterval(observer)
+      const moved=floating.moved
+      floating=null
+      if(moved&&docs.includes(d))switchTo(d)
+      else tabs()
+    }
+  },350)
   w.__quireLink = {
     name: d.name,
     text: d.state.doc.toString(),
@@ -1157,6 +1189,7 @@ function tabs() {
         .map(byID)
         .filter(Boolean)
         .sort((a, b) => Number(!!b.pin) - Number(!!a.pin))
+        .filter(x=>x===d||!floating?.moved||x!==floating.d)
         .map((x) => item(x, x === d))
         .join("") +
       btn("new", "", "plus", "", "새 문서") +
@@ -1176,7 +1209,7 @@ function tabs() {
     "<h5>열린 문서　" +
     docs.length +
     "</h5>" +
-    docs.map((d) => item(d, d === current, true)).join("") +
+    docs.filter(x=>x===current||!floating?.moved||x!==floating.d).map((d) => item(d, d === current, true)).join("") +
     "<hr>" +
     btn("tree", "폴더 열기", "open") +
     explorer() +
@@ -1242,7 +1275,7 @@ function look() {
     pref.theme +(pref.tabBelow?" bottomTabs":"")+
     (dark ? " dark" : "") +
     (pref.side ? " side" : "") +
-    (pref.tools ? " full" : "");
+    (pref.tools ? " full" : "")+(windowMode==="focusMode"?" quietMode":windowMode==="mini"?" miniMode":"");
   document.body.style.setProperty("--size", pref.size + "px");
   $("nav").innerHTML =
     '<div class="logo"><b>Q</b>Quire</div>' +
@@ -2159,6 +2192,7 @@ window.quireReceive = (p) => {
       const a = saves.get(p.id);
       if (a) {
         if (a.copy) {
+          if(p.token&&p.token!==a.d.token)native?.postMessage({op:"releaseDocument",token:p.token})
           saves.delete(p.id);
           toast("사본을 저장했습니다.");
           return;
@@ -2167,6 +2201,7 @@ window.quireReceive = (p) => {
         a.d.name = p.name;
         a.d.path = p.path;
         a.d.modified = p.modified;
+        if(a.d.token&&a.d.token!==p.token)native?.postMessage({op:"releaseDocument",token:a.d.token})
         a.d.token = p.token;
         a.d.changedDuringTail = false;
         a.d.bytes = a.bytes;
@@ -3260,6 +3295,9 @@ function macEvent(p) {
   }
   if (p.op === "workspace") {
     folderFiles = p.items;
+    workspacePath=p.root||""
+    ++batchToken;planSign=""
+    if(folderMode==="search"&&drawer==="folder"){look();folder();$("scope").selectedIndex=1;return true}
     pref.side = true;
     openedBranches.clear();
     look();
@@ -3329,7 +3367,7 @@ function resolveProject(r) {
         d.projectKey === r.id ||
         d.file?.projectKey === r.id ||
         (r.path && r.path === d.path),
-    ) || folderFiles.find((f) => f.projectKey === r.id)
+    ) || folderFiles.find((f) => f.projectKey === r.id || (r.path&&f.path===r.path))
   );
 }
 function projectSources(i) {
@@ -3818,6 +3856,7 @@ const moreOps = {systemPanel:"파일·검색·성능 설정",incrementalFind:"�
   pasteMarks: "북마크 행 붙여넣기",
   switches: "공백·개행·들여쓰기 표시",
   folds: "단계별 접기 · 행 숨김",
+  mini:"작은 메모 창",topmost:"항상 위",
   focusMode: "집중 모드",
   syncOptions: "분할 창 동기화",
   orderTabs: "창 정렬 및 최근 탭",
@@ -4219,7 +4258,7 @@ async function go(cmd) {
           "https://duckduckgo.com/?q=",
         ];
         const url=sites[get("searchSite", 0)] + encodeURIComponent(query)
-        if(native&&!confirm("다음 내용을 "+new URL(url).hostname+"에서 검색할까요?\\n"+query))break
+        if(native&&!confirm("다음 내용을 "+new URL(url).hostname+"에서 검색할까요?\n"+query))break
         visit(url);
         break;
       }
@@ -4249,6 +4288,7 @@ async function go(cmd) {
         );
         break;
       case "nativeOp":
+        if(arg==="workspace")folderMode="tree"
         if(["filePath","parentPath","allPaths"].includes(arg) && current.path){
           const value=arg==="allPaths"?docs.filter(d=>d.path).map(d=>d.path+"\n").join(""):arg==="filePath"?current.path:current.path.slice(0,current.path.lastIndexOf("/"))||"/"
           await copyText(value)
@@ -4606,10 +4646,8 @@ async function go(cmd) {
       case "hideLines":
         hideLines(v());
         break;
-      case "focusMode":
-        document.body.classList.toggle("quietMode");
-        closeDrawer();
-        v().focus();
+      case "focusMode":case "mini":
+        changeWindowMode(k);
         break;
       case "syncOptions":
         show(
@@ -4660,12 +4698,7 @@ async function go(cmd) {
       case "moveWindow": {
         const old = current;
         detach();
-        if (floating?.d === old) {
-          const other =
-            docs.find((x) => x !== old) || make("제목 없음 " + (seq + 1));
-          switchTo(other);
-          floating.win.focus();
-        }
+        moveToFloat(old)
         break;
       }
       case "callTip":
@@ -4945,17 +4978,23 @@ async function go(cmd) {
         if ($("modal").open) hide();
         mergePane(activeLeaf());
         break;
+      case "refreshRoot":
+        if(native&&workspacePath)native.postMessage({op:"refreshRoot"})
+        else $("pickFolder").click()
+        break
       case "removeRoot":
+        native?.postMessage({op:"removeRoot"})
+        workspacePath="";++batchToken;planSign=""
         folderFiles=[];openedBranches.clear();look()
         if(drawer==="workspaceTree"){closeDrawer();go("workspaceTree")}
         break
       case "workspaceTree":
         if(drawer==="workspaceTree")closeDrawer()
-        else show("workspaceTree","파일 탐색기",btn("tree","폴더 열기","open")+(native?btn("nativeOp:workspace","현재 파일의 폴더"):"")+(folderFiles.length?btn("removeRoot","폴더 목록에서 제거"):"")+explorer())
+        else show("workspaceTree","파일 탐색기",btn("tree","폴더 열기","open")+(native?btn("nativeOp:workspace","현재 파일의 폴더"):"")+((workspacePath||folderFiles.length)?btn("removeRoot","폴더 목록에서 제거"):"")+explorer())
         break
       case "tree":
         folderMode = "tree";
-        $("pickFolder").click();
+        if(native)native.postMessage({op:"pickRoot"});else $("pickFolder").click();
         break;
       case "treefile": {
         const f = folderFiles[+arg],
@@ -5245,7 +5284,7 @@ async function go(cmd) {
         break;
       case "pick":
         folderMode = "search";
-        $("pickFolder").click();
+        if(native)native.postMessage({op:"pickRoot"});else $("pickFolder").click();
         break;
       case "cancel":
         batchToken++;
@@ -5793,11 +5832,16 @@ async function go(cmd) {
         });
         break;
       }
+      case "topmost":
+        if(!native)throw Error("항상 위는 Mac 앱에서 사용할 수 있습니다.")
+        alwaysAbove=!alwaysAbove
+        native.postMessage({op:k,above:alwaysAbove})
+        toast(alwaysAbove?"항상 위 켜짐":"항상 위 꺼짐")
+        break
       case "openWith":
       case "revealFile":
       case "stopTool":
-      case "topmost":
-      case "mini":
+
       case "pluginFolder":
         if (k === "openWith" && current.dirty) throw Error("먼저 저장하세요.");
         native.postMessage({
@@ -6172,8 +6216,8 @@ document.addEventListener(
       }
       return;
     }
-    if (key === "escape" && document.body.classList.contains("quietMode")) {
-      document.body.classList.remove("quietMode");
+    if (key === "escape" && windowMode) {
+      changeWindowMode(windowMode);
       return;
     }
     if (e.target.closest(".cm-content") && !mod && !e.altKey && !e.shiftKey) {
@@ -6982,11 +7026,10 @@ $("sessionFile").onchange = async (e) => {
     error(err);
   }
 };
-let folderMode = "search",
-  bucket = [],
+let workspacePath="", folderMode = "search",
   openedBranches = new Set();
 function explorer() {
-  if (!folderFiles.length) return "";
+  if (!folderFiles.length&&!workspacePath) return "";
   const tree = new Map();
   for (const [i, f] of folderFiles.entries()) {
     const path = (f.webkitRelativePath || f.name).split("/");
@@ -7000,7 +7043,7 @@ function explorer() {
     });
   }
   let n = 0;
-  bucket = [];
+
   const draw = (level, base) =>
     Array.from(level)
       .sort(
@@ -7013,7 +7056,7 @@ function explorer() {
         if (typeof entry === "number")
           return btn("treefile:" + entry, esc(part), "file", "treefile", part);
         const path = base + "/" + part,
-          id = bucket.push(path) - 1;
+          id = esc(path);
         return (
           '<details data-path="' +
           id +
@@ -7024,24 +7067,35 @@ function explorer() {
           " " +
           esc(part) +
           "</summary><div>" +
-          draw(entry, path) +
+          (openedBranches.has(path)||!base?draw(entry,path):"") +
           "</div></details>"
         );
       })
       .join("");
   return (
+    (workspacePath?note(esc(workspacePath))+btn("refreshRoot","새로 고침"):"")+
     '<div class="explorer">' +
     draw(tree, "") +
     (n > 600 ? note("앞 600개 항목을 표시합니다.") : "") +
     "</div>"
   );
 }
-$("files").addEventListener(
+document.addEventListener(
   "toggle",
   (e) => {
-    if (e.target.tagName === "DETAILS") {
-      const path = bucket[e.target.dataset.path];
-      if (e.target.open) openedBranches.add(path);
+    if (e.target.matches(".explorer details[data-path]")&&e.target.isConnected) {
+      const path = e.target.dataset.path;
+      if (e.target.open){
+        const fresh=path&&!openedBranches.has(path)
+        openedBranches.add(path)
+        if(fresh&&!e.target.querySelector("div").childElementCount){
+          const parent=e.target.closest(".explorer")
+          if(parent){
+            const output=explorer()
+            parent.outerHTML=output.slice(output.indexOf('<div class="explorer">'))
+          }
+        }
+      }
       else openedBranches.delete(path);
     }
   },

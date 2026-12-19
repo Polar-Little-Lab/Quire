@@ -41,6 +41,13 @@ p.wait_for_function("document.querySelector('.cm-content').innerText.includes('c
 ed.fill("sync");other.wait_for_function("document.querySelector('.cm-content').innerText.includes('sync')")
 other.close()
 assert text()=="sync"
+with p.expect_popup() as event:menu("moveWindow")
+other=event.value
+other.locator(".cm-content").first.wait_for()
+assert p.locator("#tabs0 .tab").count()==1
+other.locator(".cm-content").first.fill("from moved")
+other.close()
+p.locator(".cm-content",has_text="from moved").first.wait_for()
 assert not errors,errors
 b.close();pw.stop()
 print("overwrite, virtual, direction, completion, argument hints, import and linked window OK")

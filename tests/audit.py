@@ -14,14 +14,20 @@ with sync_playwright() as pw:
  print("Quire",len(results))
  b.close()
 ref=json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
-dialogs={"SEARCH_MARK":"Mark","SEARCH_FIND":"Find","SEARCH_REPLACE":"Replace","SEARCH_FINDINCREMENT":"Edit","SEARCH_FINDINFILES":"Find in Files","SEARCH_GOTOLINE":"Go To...","WINDOW_WINDOWS":"Windows - Total documents:  1","LANGSTYLE_CONFIG_DLG":"Style Configurator","SETTING_SHORTCUT_MAPPER":"Shortcut mapper","VIEW_SUMMARY":"Summary","SEARCH_FINDCHARINRANGE":"Find Characters in Range...","MACRO_RUNMULTIMACRODLG":"Run a Macro Multiple Times"}
+dialogs={"LANG_USER_DLG":"Edit","MACRO_SAVECURRENTMACRO":"Shortcut","EDIT_CHANGESEARCHENGINE":"Preferences","FILE_SAVESESSION":"Save Session","FILE_LOADSESSION":"Load Session","FILE_OPENFOLDERASWORKSPACE":"Select a folder to add in Folder as Workspace panel","SETTING_IMPORTSTYLETHEMES":"Open","SETTING_IMPORTPLUGIN":"Open","SEARCH_MARK":"Mark","SEARCH_FIND":"Find","SEARCH_REPLACE":"Replace","SEARCH_FINDINCREMENT":"Edit","SEARCH_FINDINFILES":"Find in Files","SEARCH_GOTOLINE":"Go To...","WINDOW_WINDOWS":"Windows - Total documents:  1","LANGSTYLE_CONFIG_DLG":"Style Configurator","SETTING_SHORTCUT_MAPPER":"Shortcut mapper","VIEW_SUMMARY":"Summary","SEARCH_FINDCHARINRANGE":"Find Characters in Range...","MACRO_RUNMULTIMACRODLG":"Run a Macro Multiple Times"}
 rows={}
 for k,v in results.items():
  expected=ref.get(k)
  if k.startswith('VIEW_') and isinstance(expected,list) and expected and isinstance(expected[0],list):expected=[a[0] for a in expected]
+ if k in ["VIEW_POSTIT","VIEW_DISTRACTIONFREE"]:
+  expected=[[a[1],"SysTabControl32" in a[3],"msctls_statusbar32" in a[3]] for a in ref.get(k+"_UI",[])]
+ if k=="EDIT_AUTOCOMPLETE":expected=[ref.get("API_"+ext) for ext in ["cpp","py","php"]]
+ if k.startswith("EDIT_FUNCCALLTIP"):expected=[ref.get(k+"_"+ext) for ext in ["cpp","php"]]
  if k in dialogs:expected=dialogs[k] in (expected or [])
- rows[k]=dict(scope="entry" if k in dialogs else "sample",npp=expected,quire=v,match=k in ref and expected==v and v is not None)
+ if k.startswith("TOOL_") and k.endswith(("GENERATE","GENERATEFROMFILE")):
+  expected=ref.get(k.split("_GENERATE")[0]+"_GENERATEINTOCLIPBOARD") if expected else None
+ rows[k]=dict(scope="bridge" if k in ["VIEW_ALWAYSONTOP","FILE_CONTAININGFOLDERASWORKSPACE"] else "digest" if k.startswith("TOOL_") and not k.endswith("CLIPBOARD") else "entry" if k in dialogs else "sample",npp=expected,quire=v,match=k in ref and expected==v and v is not None)
  if not rows[k]['match']:print("DIFF",k,repr(expected),repr(v))
 Path("dist/extended-comparison.json").write_text(json.dumps(rows,indent=2))
 print("Matched",sum(r['match'] for r in rows.values()),"/",len(rows))
-if not all(r['match'] for r in rows.values()):sys.exit(1)
+if len(rows)!=234 or not all(r["match"] for r in rows.values()):sys.exit(1)

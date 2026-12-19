@@ -383,10 +383,17 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMess
                 try FileManager.default.createDirectory(at:folder,withIntermediateDirectories:true)
                 NSWorkspace.shared.open(folder)
             } catch {fail(error.localizedDescription)}
-        case "topmost":window.level = window.level == .floating ? .normal : .floating
-        case "mini":
-            if let frame=previousFrame {window.setFrame(frame,display:true);previousFrame=nil}
-            else {previousFrame=window.frame;window.setContentSize(NSSize(width:780,height:540))}
+        case "topmost":window.level = (p["above"] as? Bool == true || previousFrame != nil) ? .floating : .normal
+        case "displayMode":
+            let mode=p["mode"] as? String ?? ""
+            let on=mode=="mini" || mode=="focusMode"
+            if on && previousFrame==nil {previousFrame=window.frame}
+            window.level = (on || p["above"] as? Bool == true) ? .floating : .normal
+            window.titleVisibility=on ? .hidden : .visible
+            window.titlebarAppearsTransparent=on
+            if mode=="mini" {window.setContentSize(NSSize(width:780,height:540))}
+            else if mode=="focusMode",let rect=window.screen?.visibleFrame {window.setFrame(rect,display:true)}
+            else if let frame=previousFrame {window.setFrame(frame,display:true);previousFrame=nil}
         case "printText":
             guard let body=p["text"] as? String else {return}
             let info=NSPrintInfo.shared.copy() as! NSPrintInfo
@@ -459,7 +466,27 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMess
         return menu
     }
 
+    private var workspaceRoot:URL?
+    private var workspaceGeneration=UUID()
     private var workspaceFiles=[String:URL]()
+    private func indexWorkspace(_ dir:URL) {
+        workspaceRoot=dir
+        let generation=UUID()
+        workspaceGeneration=generation
+        io.async { [self] in
+            var rows=[[String:Any]](),refs=[String:URL]()
+            if let entries=FileManager.default.enumerator(at:dir,includingPropertiesForKeys:[.isRegularFileKey,.isSymbolicLinkKey,.fileSizeKey],options:[.skipsHiddenFiles,.skipsPackageDescendants]){
+                for case let item as URL in entries {
+                    guard let props=try? item.resourceValues(forKeys:[.isRegularFileKey,.isSymbolicLinkKey,.fileSizeKey]),props.isRegularFile==true,props.isSymbolicLink != true else {continue}
+                    let key=UUID().uuidString;refs[key]=item
+                    rows.append(["ref":key,"path":item.path,"name":item.lastPathComponent,"size":props.fileSize ?? 0,"webkitRelativePath":String(item.path.dropFirst(dir.path.count+1))])
+                    if rows.count>=3000 {break}
+                }
+            }
+            let output=rows,lookup=refs
+            DispatchQueue.main.async { [self] in guard workspaceGeneration==generation else{return};workspaceFiles=lookup;send(["op":"workspace","root":dir.path,"items":output]) }
+        }
+    }
     private func special(_ op:String,_ p:[String:Any]) {
         let token=p["token"] as? String ?? ""
         let url=files[token]?.url ?? largeFiles[token] ?? workspaceFiles[token]
@@ -558,19 +585,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMess
                 case "parentPath":copy(dir.path)
                 case "workspace":
                     guard confirm("이 폴더의 파일 목록을 읽을까요?\n"+dir.path) else {return}
-                    io.async { [self] in
-                        var rows=[[String:Any]](),refs=[String:URL]()
-                        if let entries=FileManager.default.enumerator(at:dir,includingPropertiesForKeys:[.isRegularFileKey,.isSymbolicLinkKey,.fileSizeKey],options:[.skipsHiddenFiles,.skipsPackageDescendants]){
-                            for case let item as URL in entries {
-                                guard let props=try? item.resourceValues(forKeys:[.isRegularFileKey,.isSymbolicLinkKey,.fileSizeKey]),props.isRegularFile==true,props.isSymbolicLink != true else {continue}
-                                let key=UUID().uuidString;refs[key]=item
-                                rows.append(["ref":key,"path":item.path,"name":item.lastPathComponent,"size":props.fileSize ?? 0,"webkitRelativePath":String(item.path.dropFirst(dir.path.count+1))])
-                                if rows.count>=3000 {break}
-                            }
-                        }
-                        let output=rows,lookup=refs
-                        DispatchQueue.main.async { [self] in workspaceFiles.merge(lookup){_,v in v};send(["op":"workspace","items":output]) }
-                    }
+                    indexWorkspace(dir)
                 case "refOpen":openURL(file)
                 case "refRead":
                     guard let id=p["id"] as? Int else {return}
@@ -620,10 +635,20 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMess
         case "open":
             let panel=NSOpenPanel();panel.allowsMultipleSelection=true;panel.directoryURL=userFolder("startFolder")
             if panel.runModal() == .OK {panel.urls.forEach(openURL)}
+        case "pickRoot","refreshRoot","removeRoot":
+            guard message.webView===web else {return}
+            if op=="pickRoot" {
+                let panel=NSOpenPanel();panel.canChooseFiles=false;panel.canChooseDirectories=true;panel.directoryURL=userFolder("startFolder")
+                if panel.runModal() == .OK,let folder=panel.url {indexWorkspace(folder)}
+            } else if op=="refreshRoot",let dir=workspaceRoot {indexWorkspace(dir)}
+            else if op=="removeRoot" {workspaceRoot=nil;workspaceGeneration=UUID();workspaceFiles.removeAll()}
+        case "releaseDocument":
+            guard message.webView===web,let id=p["token"] as? String else {return}
+            files[id]=nil;largeFiles[id]=nil;tails[id]=nil;stamps[id]=nil
         case "diskHistory","openDisk","toggleDisk","clearDisk":
             guard message.webView===web else {return}
             diskHistory(op,p)
-        case "pluginFolder","runTool","stopTool","openWith","revealFile","topmost","mini","printText":
+        case "pluginFolder","runTool","stopTool","openWith","revealFile","topmost","displayMode","printText":
             guard message.webView===web else {return}
             nativeTool(op,p)
         case "chooseDirectory","resetDirectory","backupsLimit","directoryInfo","fileTimes","replaceWorkspace","workspace","refOpen","refRead","textCopy","readClip","writeBinary","udlFolder","quit","allPaths","filePath","parentPath","selectedOpen","selectedShow","web","renameFile","trashFile","viewer","terminal","powershell","firefox","chrome","edge","safari","saveConfig":

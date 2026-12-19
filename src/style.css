@@ -1121,7 +1121,7 @@ button:disabled {
 .quietMode #nav,
 .quietMode #tools,
 .quietMode #files,
-.quietMode .tabs,
+.miniMode #nav, .miniMode #tools, .miniMode #files, .miniMode #status,
 .quietMode #status {
   display: none !important;
 }
