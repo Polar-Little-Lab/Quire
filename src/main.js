@@ -1,3 +1,4 @@
+import {bytePosition,columnPosition} from "./position.js";
 import {lineCommand} from "./lineCommands.js";
 import { tagPairs } from "./visual.js";
 import { tabOrder } from "./tabOrder.js";
@@ -429,7 +430,7 @@ function config(d) {
     options.selection ? highlightSelectionMatches() : [],
     syntaxHighlighting(style(d)),
     options.brackets ? bracketMatching() : [],
-    options.pairs ? [closeBrackets(), keymap.of(closeBracketsKeymap)] : [],
+    (options.languagePairs?.[d.lang]??options.pairs) ? [closeBrackets(), keymap.of(closeBracketsKeymap)] : [],
     EditorState.tabSize.of(options.indent[d.lang] || pref.indentSize || 4),
     options.indent[d.lang]
       ? indentUnit.of(" ".repeat(options.indent[d.lang]))
@@ -2985,11 +2986,11 @@ function markColor(op) {
     if (op === "prev") positions.reverse();
     const h =
       positions.find((x) =>
-        op === "prev" ? x.from < m.from : x.from > m.from,
+        op === "prev" ? x.from < m.head : x.from >= m.head && x.from!==m.from,
       ) || positions[0];
     if (h)
       v().dispatch({
-        selection: { anchor: h.from, head: h.to },
+        selection: op==="prev"?{anchor:h.to,head:h.from}:{anchor:h.from,head:h.to},
         scrollIntoView: true,
       });
     return;
@@ -3028,7 +3029,7 @@ function handleTabs(op) {
       if (
         op === "all" ||
         (!d.pin &&
-          (op === "unpinned" || d !== current) &&
+          (op === "unpinned" || op==="clean" || d !== current) &&
           (op !== "clean" || !d.dirty))
       )
         closeDoc(d, true);
@@ -3405,6 +3406,11 @@ function safeOptions(o) {
       throw Error("강조 색상을 확인하세요.");
     clean.colors[k] = v;
   }
+  clean.languagePairs={}
+  for(const [key,value] of Object.entries(o.languagePairs||{})){
+    if(!Object.hasOwn(langs,key)||typeof value!=="boolean")throw Error("언어별 자동 닫기 설정 오류")
+    clean.languagePairs[key]=value
+  }
   for (const [k, v] of Object.entries(o.indent || {})) {
     if (!Object.hasOwn(langs, k) || ![1, 2, 3, 4, 6, 8].includes(v))
       throw Error("언어 또는 들여쓰기 값 오류");
@@ -3465,7 +3471,7 @@ function advancedPanel() {
         "세로 기준선 (0 끄기 · 최대 300열)",
         '<input type="number" id="advRuler" value="' + options.ruler + '">',
       ) +
-      check("advTags", "HTML·XML 짝 태그 강조", options.tags) +
+      field(esc(current.lang)+" · 자동 닫기",select("languagePairs",["공통 설정","사용","사용 안 함"],options.languagePairs?.[current.lang]===undefined?"공통 설정":options.languagePairs[current.lang]?"사용":"사용 안 함"))+check("advTags", "HTML·XML 짝 태그 강조", options.tags) +
       check("advPairs", "괄호·따옴표 자동 닫기", options.pairs) +
       check("advBrackets", "짝 괄호 강조", options.brackets) +
       check("advSelection", "같은 선택어 강조", options.selection) +
@@ -3585,8 +3591,11 @@ function readOptions() {
         .toLowerCase()
     )
       colors[k] = $("color" + k).value;
+  const languagePairs={...options.languagePairs}
+  if(!$("languagePairs").selectedIndex)delete languagePairs[current.lang]
+  else languagePairs[current.lang]=$("languagePairs").selectedIndex===1
   applyOptions({
-    version: 1,
+    version: 1,languagePairs,
     colors,
     tokens: options.tokens,
     indent,
@@ -4048,7 +4057,7 @@ async function go(cmd) {
     if (Object.hasOwn(cmds, k)) {
       if (current.lock && k.startsWith("EDIT_") && k !== "EDIT_SELECTALL")
         throw Error("읽기 전용입니다.");
-      if(k==="EDIT_SPLIT_LINES")lineCommand(v(),false,options.ruler);else cmds[k][1](v());
+      if(k==="EDIT_SPLIT_LINES")lineCommand(v(),false,options.ruler);else if(k==="VIEW_FOLDALL")foldLevel(v(),0,false);else cmds[k][1](v());
       v().focus();
       return;
     }
@@ -4744,7 +4753,7 @@ async function go(cmd) {
           ranges
             .sort((a, b) => a.from - b.from)
             .map((x) => current.state.sliceDoc(x.from, x.to))
-            .join("\n"),
+            .join("\n")+(ranges.length?"\n":""),
         );
         break;
       }
@@ -4754,7 +4763,7 @@ async function go(cmd) {
         if (!lines.length) throw Error("북마크한 행이 없습니다.");
         if (k === "cutMarks") {
           const state = current.state;
-          await copyText(lines.map((l) => l.text).join("\n"));
+          await copyText(lines.map(l=>doc().sliceString(l.from,Math.min(doc().length,l.to+1))).join(""));
           if (state.doc === doc()) await go("delmarks");
         } else await pasteContent("marks");
         break;
@@ -4830,6 +4839,12 @@ async function go(cmd) {
       case "recovery":
         recovery();
         break;
+      case "recentClear":case "recentToggle":{
+        if(k==="recentToggle")set("recentEnabled",!get("recentEnabled",true))
+        if(k==="recentClear"||!get("recentEnabled",true))recent=[]
+        if(auto)await checkpoint()
+        recovery();break
+      }
       case "recent":
         reopen(recent[+arg]);
         break;
@@ -4882,6 +4897,7 @@ async function go(cmd) {
         );
         break;
       }
+      case "recoverCopy":reopen(recoveredCopies[+arg]);break;
       case "old":
         hide();
         reopen(previous.docs[+arg]);
@@ -5258,9 +5274,9 @@ async function go(cmd) {
         const a = current.state.field(marks).map((n) => doc().lineAt(n));
         if (!a.length) throw Error("북마크한 행이 없습니다.");
         if (k === "copymarks") {
-          const text = a.map((l) => l.text).join("\n");
+          const text=a.map(l=>doc().sliceString(l.from,Math.min(doc().length,l.to+1))).join("");
           try {
-            await navigator.clipboard.writeText(text);
+            await copyText(text);
             toast("복사 완료");
           } catch {
             modal(
@@ -5270,16 +5286,7 @@ async function go(cmd) {
             $("manual").select();
           }
         } else if (confirm(a.length + "개 행을 지울까요?")) {
-          const nums = new Set(a.map((l) => l.number));
-          change({
-            from: 0,
-            to: doc().length,
-            insert: doc()
-              .toString()
-              .split("\n")
-              .filter((l, i) => !nums.has(i + 1))
-              .join("\n"),
-          });
+          change(a.map(l=>({from:l.from,to:Math.min(doc().length,l.to+1),insert:""})))
           go("clear");
         }
         break;
@@ -5287,9 +5294,24 @@ async function go(cmd) {
       case "line":
         gotoLine(+arg);
         break;
-      case "goto":
-        gotoLine(+prompt("이동할 행 번호"));
-        break;
+
+      case "goto":{
+        const m=current.state.selection.main,line=doc().lineAt(m.head)
+        modal("위치 이동",'<div class="settings">'+field("이동 기준",select("jumpMode",["행과 열","바이트 위치"],"행과 열"))+field("행 번호 또는 바이트 위치",'<input id="jumpLine" type="number" value="'+line.number+'">')+field("열 번호",'<input id="jumpColumn" type="number" value="1">')+note("행과 열은 1부터, 바이트 위치는 BOM을 포함해 0부터 셉니다. 대용량 문서에서는 현재 구간 기준입니다.")+'<p class="warn" id="jumpError"></p>'+action("jumpNow","이동")+'</div>')
+        $("jumpMode").onchange=()=>{$("jumpColumn").disabled=!!$("jumpMode").selectedIndex;$("jumpLine").value=$("jumpMode").selectedIndex?0:line.number}
+        for(const id of ["jumpLine","jumpColumn"])$(id).onkeydown=e=>{if(e.key==="Enter"&&!e.isComposing){e.preventDefault();go("jumpNow")}}
+        $("jumpLine").select();break
+      }
+      case "jumpNow":{
+        try{
+        const n=$("jumpLine").valueAsNumber,byByte=$("jumpMode").selectedIndex
+        if(!byByte&&(!Number.isSafeInteger(n)||n<1||n>doc().lines))throw Error("문서의 행 범위를 확인하세요.")
+        const target=byByte?bytePosition(doc().toString(),current.enc,current.eol,n):columnPosition(doc().line(n),$("jumpColumn").valueAsNumber)
+        hide();revealRange(v(),target)
+        }catch(e){$("jumpError").textContent=e.message}
+        break
+      }
+
       case "reloadDisk": {
         const d = current,
           rev = d.rev;
@@ -5455,7 +5477,7 @@ async function go(cmd) {
             insert:
               k === "insertTime"
                 ? new Date().toLocaleString()
-                : current.state.sliceDoc(from, to).replace(/\S/gu, "█"),
+                : current.state.sliceDoc(from, to).replace(/[^\n\r]/gu, "█"),
           })),
         );
         break;
@@ -5484,12 +5506,12 @@ async function go(cmd) {
               ? !marksSet.has(row.from)
               : marksSet.has(row.from)
           )
-            arr.push(k === "invertBookmarks" ? row.from : row.text);
+            arr.push(k==="invertBookmarks"?row.from:doc().sliceString(row.from,Math.min(doc().length,row.to+1)));
         }
         if (k === "invertBookmarks")
           v().dispatch({ effects: markChange.of(arr) });
         else if (arr.length)
-          change({ from: 0, to: doc().length, insert: arr.join("\n") });
+          change({ from: 0, to: doc().length, insert: arr.join("") });
         break;
       }
       case "docInfo": {
@@ -6327,11 +6349,12 @@ function recordDoc(d) {
     lang: d.lang,
     dirty: d.dirty,
     marks: d.state.field(marks),
-    cursor: d.state.selection.main.head,
+    cursor: d.state.selection.main.head,selection:d.state.selection.toJSON(),
     scroll: d.scroll,
   };
 }
 function remember(d) {
+  if(!get("recentEnabled",true))return;
   if (
     !auto ||
     d.page ||
@@ -6421,7 +6444,7 @@ document.addEventListener("visibilitychange", () => {
   if (document.hidden && emergencyPending) checkpoint();
 });
 
-let restoreWarning = "";
+let restoreWarning = "",recoveredCopies=[];
 function recoverDocs(snap, prior) {
   if (!Array.isArray(snap?.docs)) return false;
   const ids = new Set(),
@@ -6450,7 +6473,7 @@ function recoverDocs(snap, prior) {
         skipped++;
         continue;
       }
-      replaced++;
+      replaced++;recoveredCopies.push(old);
       r = old;
     }
     ids.add(r.id);
@@ -6483,9 +6506,16 @@ function recoverDocs(snap, prior) {
     focus: 0,
   });
 }
+function restoreSelection(r){
+ try{
+ const selection=EditorSelection.fromJSON(r.selection)
+ if(selection.ranges.length<=10000&&selection.ranges.every(x=>Number.isSafeInteger(x.from)&&Number.isSafeInteger(x.to)&&x.from>=0&&x.to<=r.text.length))return selection
+ }catch{}
+ return EditorSelection.single(r.cursor||0)
+}
 function restore(snap) {
   if (!snap || snap.version !== 4 || !Array.isArray(snap.docs)) return false;
-  recent = snap.recent || [];
+  recent = get("recentEnabled",true)&&Array.isArray(snap.recent)?snap.recent.filter(r=>typeof r?.text==="string"&&typeof r.name==="string"&&Object.hasOwn(langs,r.lang)).slice(0,8):[];
   storedAt = snap.time;
   if (!snap.docs.length) return false;
   const saved = docs,
@@ -6515,7 +6545,7 @@ function restore(snap) {
       });
       seq = Math.max(seq, d.id);
       d.state = d.state.update({
-        selection: { anchor: r.cursor },
+        selection: restoreSelection(r),
         effects: markChange.of(r.marks || []),
       }).state;
     }
@@ -6623,7 +6653,7 @@ function recovery() {
   show(
     "recovery",
     "세션과 복구",
-    note(caption) +
+    note(caption) + (restoreWarning?note(esc(restoreWarning))+recoveredCopies.map((r,i)=>btn("recoverCopy:"+i,esc(r.name)+" · 이전 정상본 열기")).join(""):"")+
       btn("checkpoint", "지금 복구본 보관", "save", "primary") +
       btn(
         "auto",
@@ -6640,6 +6670,7 @@ function recovery() {
           " 추적 중이거나 대용량으로 연 문서는 제외됩니다. 복원한 탭은 사본으로 저장합니다.",
       ) +
       "<hr><h4>최근 문서 사본</h4>" +
+      btn("recentToggle",get("recentEnabled",true)?"최근 사본 기록 끄기":"최근 사본 기록 켜기")+btn("recentClear","최근 사본 비우기")+note("닫은 탭의 사본만 관리합니다. 세션 복구본 및 원본 파일은 변경하지 않습니다.")+
       recent.map((r, i) => btn("recent:" + i, esc(r.name), "file")).join("") +
       btn("prevSnapshot", "직전 복구본 보기", "undo") +
       btn("exportSession", "세션 파일 내보내기", "save") +

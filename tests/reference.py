@@ -1,5 +1,5 @@
 """Run the portable editor on synthetic fixtures; use only window commands and public Scintilla scalar messages."""
-import contextlib
+import contextlib, os
 from pathlib import Path
 exec(Path("tests/windows.py").read_text(encoding="utf-8").split("ids=json.loads")[0])
 ids=json.loads(Path("tests/reference-ids.json").read_text())
@@ -71,6 +71,7 @@ def fixture(sample="one two one",ext="txt",more=()):
  paths=[path]
  for name,data in more:
   other=folder/name;other.write_bytes(data.encode());paths.append(other)
+ for i,entry in enumerate(paths):os.utime(entry,(1700000000+i*50,1700000000+i*50))
  proc=subprocess.Popen([str(Path("npp/notepad++.exe").resolve()),"-multiInst","-nosession","-noPlugin",*map(str,paths)])
  try:
   h=window(proc,paths[-1].name)
@@ -203,7 +204,11 @@ def colors():
  with fixture("cat dog cat end cat"):
   for i in range(1,6):
    def marked():
-    return [n for n in range(sci(2006)) if any(sci(2507,j,n) for j in range(8,36))]
+    a,b=sci(2009),sci(2008)
+    sel(0,0);time.sleep(.04)
+    active=[n for n in range(sci(2006)) if any(sci(2507,j,n) for j in range(8,36))]
+    sel(a,b)
+    return active
    def perform(op,fn):
     key="SEARCH_"+op.replace("!",str(i))
     run(key);record(key,fn())
@@ -239,7 +244,7 @@ def windows():
  for op in ["CLOSEALL_BUT_CURRENT","CLOSEALL_BUT_PINNED","CLOSEALL_TOLEFT","CLOSEALL_TORIGHT","CLOSEALL_UNCHANGED"]:
   with fixture("a",more=[("second.txt","b"),("third.txt","c")]):
    run(44087);key="FILE_"+op;run(key)
-   record(key,send(h,1024+1000+7,0,0))
+   record(key,send(h,1024+1000+7,0,1))
  with fixture("aa",more=[("zz.js","z"),("bb.xml","bbb")]):
   for k in ids:
    if k.startswith("WINDOW_SORT"):
@@ -247,4 +252,54 @@ def windows():
     for n in range(1,4):
      run(44085+n);names.append(next((x for x in ["example.txt","zz.js","bb.xml"] if x in title(h)),"?"))
     record(k,names)
+
+
+@stage
+def paths():
+ with fixture("cat",more=[("second.txt","b")]):
+  for k in ["FULLPATHTOCLIP","FILENAMETOCLIP","CURRENTDIRTOCLIP","COPY_ALL_NAMES","COPY_ALL_PATHS"]:
+   run("EDIT_"+k)
+   record("EDIT_"+k,clipboard().replace(str(folder),"ROOT").replace("\\","/"))
+@stage
+def toggles():
+ for k in ["ALWAYSONTOP","POSTIT","DISTRACTIONFREE","DOC_MAP","DOCLIST","FUNC_LIST","FILEBROWSER","PROJECT_PANEL_1","PROJECT_PANEL_2","PROJECT_PANEL_3","ZOOM_SYNC","SYNSCROLLH","SYNSCROLLV"]:
+  with fixture():
+   if k in ["ZOOM_SYNC","SYNSCROLLH","SYNSCROLLV"]:run("VIEW_CLONE_TO_ANOTHER_VIEW")
+   key="VIEW_"+k;st=[checked(key)];run(key);st.append(checked(key));run(key);st.append(checked(key));record(key,st)
+@stage
+def split():
+ for op in ["GOTO_ANOTHER_VIEW","CLONE_TO_ANOTHER_VIEW"]:
+  with fixture("a",more=[("second.txt","b")]):
+   run("VIEW_"+op)
+   record("VIEW_"+op,[send(h,2031,0,j) for j in [1,2]])
+   run("VIEW_SWITCHTO_OTHER_VIEW");record("VIEW_SWITCHTO_OTHER_VIEW","example.txt" in title(h))
+@stage
+def macros():
+ with fixture("abc"):
+  run("MACRO_STARTRECORDINGMACRO");run(42006)
+  record("MACRO_STARTRECORDINGMACRO",body())
+  run("MACRO_STOPRECORDINGMACRO");record("MACRO_STOPRECORDINGMACRO",body())
+  run("MACRO_PLAYBACKRECORDEDMACRO");record("MACRO_PLAYBACKRECORDEDMACRO",body())
+@stage
+def hashes():
+ with fixture("abc"):
+  for k in ids:
+   if k.endswith("GENERATEINTOCLIPBOARD"):
+    sel(0,3);run(k);record(k,clipboard())
+@stage
+def pasted():
+ with fixture("abcdef"):
+  sel(0,3);run("EDIT_COPY_BINARY");sel(6,6);run("EDIT_PASTE_BINARY")
+  record("EDIT_COPY_BINARY",body());record("EDIT_PASTE_BINARY",body())
+  sel(0,3);run("EDIT_CUT_BINARY");record("EDIT_CUT_BINARY",body())
+@stage
+def sidepanels():
+ with fixture("abc"):
+  for k in ["EDIT_CHAR_PANEL","EDIT_CLIPBOARDHISTORY_PANEL","EDIT_RTL","EDIT_LTR"]:
+   run(k);record(k,checked(k))
+@stage
+def more_dialogs():
+ for k in ["VIEW_SUMMARY","SETTING_SHORTCUT_MAPPER","LANGSTYLE_CONFIG_DLG","LANG_USER_DLG","SEARCH_FINDINFILES","SEARCH_MARK","WINDOW_WINDOWS","SEARCH_FINDCHARINRANGE","EDIT_CHANGESEARCHENGINE","FILE_SAVESESSION","FILE_LOADSESSION","TOOL_MD5_GENERATE","TOOL_SHA1_GENERATE","TOOL_SHA256_GENERATE","TOOL_SHA512_GENERATE","TOOL_MD5_GENERATEFROMFILE","TOOL_SHA1_GENERATEFROMFILE","TOOL_SHA256_GENERATEFROMFILE","TOOL_SHA512_GENERATEFROMFILE"]:
+  with fixture():
+   post(k);time.sleep(.4);record(k,[title(d) for d in dialogs()])
 
