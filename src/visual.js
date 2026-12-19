@@ -142,3 +142,31 @@ export function hideLines(view) {
     effects: foldEffect.of({ from: a.from, to: b.to }),
   });
 }
+
+import { syntaxTree } from "@codemirror/language";
+export const tagPairs = EditorView.decorations.compute(
+  ["doc", "selection"],
+  (state) => {
+    const p = state.selection.main.head;
+    for (const side of [-1, 1]) {
+      let node = syntaxTree(state).resolveInner(p, side);
+      while (node && !["OpenTag", "CloseTag"].includes(node.name))
+        node = node.parent;
+      const parent = node?.parent;
+      if (!parent) continue;
+      const a = parent.getChild("OpenTag")?.getChild("TagName");
+      const b = parent.getChild("CloseTag")?.getChild("TagName");
+      if (
+        a &&
+        b &&
+        state.sliceDoc(a.from, a.to) === state.sliceDoc(b.from, b.to)
+      )
+        return Decoration.set(
+          [a, b].map((n) =>
+            Decoration.mark({ class: "cm-pairedTag" }).range(n.from, n.to),
+          ),
+        );
+    }
+    return Decoration.none;
+  },
+);

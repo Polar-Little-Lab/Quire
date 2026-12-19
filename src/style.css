@@ -1172,3 +1172,8 @@ button:disabled {
 #matrixRows p {
   line-height: 1.55;
 }
+.cm-pairedTag {
+  background: var(--tint);
+  outline: 1px solid var(--blue);
+  border-radius: 2px;
+}

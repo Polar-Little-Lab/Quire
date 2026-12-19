@@ -96,3 +96,5 @@ finally:
  if proc.poll() is None:proc.terminate()
  proc.wait(timeout=10)
 
+
+if not all(x["active"] and x["clean"] for x in languages["checks"]):sys.exit(1)

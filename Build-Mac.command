@@ -6,7 +6,11 @@ if ! xcrun --find swiftc >/dev/null 2>&1; then echo "Apple Command Line Tools ì„
 test -s dist/Quire.html
 app="build/Quire.app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
-xcrun swiftc -swift-version 5 -Osize -target "$(uname -m)-apple-macosx14.0" -framework Cocoa -framework WebKit mac/main.swift -o "$app/Contents/MacOS/Quire"
+for arch in arm64 x86_64; do
+  xcrun swiftc -swift-version 5 -Osize -target "${arch}-apple-macosx14.0" -framework Cocoa -framework WebKit mac/main.swift -o "build/Quire-$arch"
+done
+xcrun lipo -create build/Quire-arm64 build/Quire-x86_64 -output "$app/Contents/MacOS/Quire"
+xcrun lipo -verify_arch arm64 x86_64 "$app/Contents/MacOS/Quire"
 cp mac/Info.plist "$app/Contents/Info.plist"
 cp dist/Quire.html dist/Notices.txt "$app/Contents/Resources/"
 plutil -lint "$app/Contents/Info.plist"

@@ -1,3 +1,4 @@
+import { tagPairs } from "./visual.js";
 import { tabOrder } from "./tabOrder.js";
 import { closeBrackets, closeBracketsKeymap } from "@codemirror/autocomplete";
 import { indentUnit } from "@codemirror/language";
@@ -325,25 +326,46 @@ const infer = (n) =>
     py: "Python",
   }[n.toLowerCase().split(".").pop()] ||
   "일반 텍스트";
-const style = HighlightStyle.define([
-  {
-    tag: [t.keyword, t.modifier, t.operatorKeyword, t.controlKeyword],
-    color: "var(--kw)",
-  },
-  { tag: [t.string, t.special(t.string), t.regexp], color: "var(--str)" },
-  {
-    tag: [
-      t.propertyName,
-      t.tagName,
-      t.typeName,
-      t.className,
-      t.function(t.variableName),
-    ],
-    color: "var(--blue)",
-  },
-  { tag: [t.number, t.bool, t.null], color: "var(--num)" },
-  { tag: t.comment, color: "var(--dim)", fontStyle: "italic" },
-]);
+function tokenStyle(d, k) {
+  const entry = options.tokens?.[d.lang]?.[k];
+  if (!entry) return { color: "var(--" + k + ")" };
+  return {
+    color: entry.fg,
+    backgroundColor: entry.bg,
+    ...fontRule(entry.font),
+  };
+}
+function fontRule(font) {
+  return (
+    {
+      기본: {},
+      굵게: { fontWeight: "bold" },
+      기울임: { fontStyle: "italic" },
+      고정폭: { fontFamily: "monospace" },
+      명조: { fontFamily: "serif" },
+    }[font] || {}
+  );
+}
+const style = (d) =>
+  HighlightStyle.define([
+    {
+      tag: [t.keyword, t.modifier, t.operatorKeyword, t.controlKeyword],
+      ...tokenStyle(d, "kw"),
+    },
+    { tag: [t.string, t.special(t.string), t.regexp], ...tokenStyle(d, "str") },
+    {
+      tag: [
+        t.propertyName,
+        t.tagName,
+        t.typeName,
+        t.className,
+        t.function(t.variableName),
+      ],
+      color: "var(--blue)",
+    },
+    { tag: [t.number, t.bool, t.null], ...tokenStyle(d, "num") },
+    { tag: t.comment, color: "var(--dim)", fontStyle: "italic" },
+  ]);
 const markChange = StateEffect.define(),
   marks = StateField.define({
     create: () => [],
@@ -402,7 +424,9 @@ function config(d) {
     bookmarks,
     visualMarks(pref, d),
 
+    options.tags && !d.large ? tagPairs : [],
     options.selection ? highlightSelectionMatches() : [],
+    syntaxHighlighting(style(d)),
     options.brackets ? bracketMatching() : [],
     options.pairs ? [closeBrackets(), keymap.of(closeBracketsKeymap)] : [],
     EditorState.tabSize.of(options.indent[d.lang] || pref.indentSize || 4),
@@ -492,7 +516,7 @@ function init(d, text) {
       marks,
       highlights,
       d.comp.of(config(d)),
-      syntaxHighlighting(style),
+
       drawSelection(),
       rectangularSelection(),
       crosshairCursor(),
@@ -2458,7 +2482,6 @@ function compareWith(d) {
       EditorState.readOnly.of(true),
       lineNumbers(),
       langs[x.lang](),
-      syntaxHighlighting(style),
     ],
   });
   merger = new MergeView({
@@ -3302,7 +3325,24 @@ const palette = { kw: "키워드", str: "문자열", num: "숫자" };
 function safeOptions(o) {
   if (!o || typeof o !== "object" || o.version !== 1)
     throw Error("Quire 설정 파일이 아닙니다.");
-  const clean = { version: 1, colors: {}, indent: {}, menu: [] };
+  const clean = { version: 1, colors: {}, indent: {}, menu: [], tokens: {} };
+  for (const [name, dict] of Object.entries(o.tokens || {})) {
+    if (!Object.hasOwn(langs, name) || name === "__proto__")
+      throw Error("알 수 없는 언어입니다.");
+    const result = {};
+    for (const [kind, entry] of Object.entries(dict)) {
+      if (
+        !Object.hasOwn(palette, kind) ||
+        !["기본", "굵게", "기울임", "고정폭", "명조"].includes(entry.font) ||
+        ![entry.fg, entry.bg].every(
+          (v) => typeof v === "string" && /^#[a-f0-9]{6}$/i.test(v),
+        )
+      )
+        throw Error("사용할 수 없는 토큰 서식입니다.");
+      result[kind] = { fg: entry.fg, bg: entry.bg, font: entry.font };
+    }
+    clean.tokens[name] = result;
+  }
   for (const [k, v] of Object.entries(o.colors || {})) {
     if (
       !Object.hasOwn(palette, k) ||
@@ -3322,7 +3362,7 @@ function safeOptions(o) {
       throw Error("허용되지 않은 메뉴입니다.");
     if (!clean.menu.includes(k)) clean.menu.push(k);
   }
-  for (const k of ["pairs", "brackets", "selection"]) clean[k] = !!o[k];
+  for (const k of ["pairs", "brackets", "selection", "tags"]) clean[k] = !!o[k];
   if (
     !Number.isInteger(o.margin) ||
     o.margin < 0 ||
@@ -3335,10 +3375,12 @@ function safeOptions(o) {
   return { ...clean, margin: o.margin, ruler: o.ruler };
 }
 const baseOptions = {
+  tokens: {},
   version: 1,
   colors: {},
   indent: {},
   menu: [],
+  tags: true,
   pairs: false,
   selection: true,
   brackets: true,
@@ -3370,10 +3412,12 @@ function advancedPanel() {
         "세로 기준선 (0 끄기 · 최대 300열)",
         '<input type="number" id="advRuler" value="' + options.ruler + '">',
       ) +
+      check("advTags", "HTML·XML 짝 태그 강조", options.tags) +
       check("advPairs", "괄호·따옴표 자동 닫기", options.pairs) +
       check("advBrackets", "짝 괄호 강조", options.brackets) +
       check("advSelection", "같은 선택어 강조", options.selection) +
-      "<h4>구문 색상</h4>" +
+      btn("tokenStyle", esc(current.lang) + " · 토큰별 서식") +
+      "<h4>공통 구문 색상</h4>" +
       Object.entries(palette)
         .map(([k, v]) =>
           field(
@@ -3491,12 +3535,14 @@ function readOptions() {
   applyOptions({
     version: 1,
     colors,
+    tokens: options.tokens,
     indent,
     margin: +$("advMargin").value,
     ruler: +$("advRuler").value,
     menu: [
       ...new Set([...options.menu, ...Object.keys(contextOptions)]),
     ].filter((k) => $("ctx" + k).checked),
+    tags: $("advTags").checked,
     pairs: $("advPairs").checked,
     brackets: $("advBrackets").checked,
     selection: $("advSelection").checked,
@@ -3695,7 +3741,18 @@ function orderPanel() {
       note(
         "경로·수정일 정보가 없는 문서는 파일명과 기본값으로 정렬합니다. 고정 탭은 먼저 표시됩니다.",
       ) +
-      docs.map((d) => btn("tab:" + d.id, esc(d.name), "file")).join(""),
+      btn("orderSave", "선택 저장") +
+      btn("orderClose", "선택 닫기") +
+      btn("orderRecent", "최근 사용 순서") +
+      docs
+        .map(
+          (d) =>
+            '<div class="row">' +
+            check("chooseDoc" + d.id, "", false) +
+            btn("tab:" + d.id, esc(d.name) + (d.dirty ? " •" : ""), "file") +
+            "</div>",
+        )
+        .join(""),
   );
 }
 function switchPanel() {
@@ -4086,6 +4143,47 @@ async function go(cmd) {
       case "VIEW_GOTO_END":
         handleTabs(k.endsWith("START") ? "toStart" : "toEnd");
         break;
+      case "orderRecent":
+        show(
+          "orderMRU",
+          "최근 사용 순서",
+          [...new Set([...recency, ...docs.map((d) => d.id)])]
+            .map(byID)
+            .filter(Boolean)
+            .map((d) => btn("tab:" + d.id, esc(d.name), "file"))
+            .join("") + btn("orderTabs", "정렬로 돌아가기"),
+        );
+        break;
+      case "orderSave":
+      case "orderClose": {
+        if (saves.size || link || queueSave.length)
+          throw Error("기본 창에서 저장이 끝난 뒤 사용하세요.");
+        const chosen = docs.filter((d) => $("chooseDoc" + d.id)?.checked);
+        if (!chosen.length) throw Error("문서를 선택하세요.");
+        if (k === "orderClose") {
+          if (
+            confirm(
+              "선택한 " +
+                chosen.length +
+                "개 문서를 모든 분할 영역에서 닫을까요?",
+            )
+          ) {
+            for (const d of chosen) closeDoc(d, true);
+            orderPanel();
+          }
+        } else {
+          const pending = chosen.filter(
+            (d) => d.dirty && d !== watching && !d.lock,
+          );
+          if (!pending.length)
+            throw Error("선택한 탭에 저장할 변경이 없습니다.");
+          if (confirm("변경된 " + pending.length + "개 문서를 저장할까요?")) {
+            queueSave = pending;
+            saveFollowing();
+          }
+        }
+        break;
+      }
       case "orderTabs":
         orderPanel();
         break;
@@ -4096,6 +4194,74 @@ async function go(cmd) {
         hide();
         coveragePanel();
         break;
+      case "tokenStyle": {
+        const lang = current.lang;
+        show(
+          "styles",
+          esc(lang) + " 서식",
+          field("토큰", select("styleKey", Object.values(palette), "")) +
+            field("글자색", '<input type="color" id="styleFG">') +
+            field("배경색", '<input type="color" id="styleBG">') +
+            field(
+              "글꼴",
+              select(
+                "styleFont",
+                ["기본", "굵게", "기울임", "고정폭", "명조"],
+                "기본",
+              ),
+            ) +
+            '<p><code id="stylePreview"></code></p>' +
+            action("styleCommit", "적용") +
+            btn("styleClear", "선택 토큰 초기화") +
+            btn("advanced", "편집 환경으로"),
+        );
+        const preview = () => {
+          const el = $("stylePreview");
+          el.textContent = ["return", '"Quire"', "123"][
+            $("styleKey").selectedIndex
+          ];
+          el.removeAttribute("style");
+          Object.assign(el.style, {
+            color: $("styleFG").value,
+            backgroundColor: $("styleBG").value,
+            padding: "6px",
+            ...fontRule($("styleFont").value),
+          });
+        };
+        const refresh = () => {
+          const key = Object.keys(palette)[$("styleKey").selectedIndex],
+            v = options.tokens?.[lang]?.[key],
+            css = getComputedStyle(document.body);
+          $("styleFG").value = v?.fg || css.getPropertyValue("--" + key).trim();
+          $("styleBG").value = v?.bg || css.getPropertyValue("--bg").trim();
+          $("styleFont").value = v?.font || "기본";
+          preview();
+        };
+        $("drawer").styleLanguage = lang;
+        $("styleKey").onchange = refresh;
+        $("styleFG").oninput =
+          $("styleBG").oninput =
+          $("styleFont").onchange =
+            preview;
+        refresh();
+        break;
+      }
+      case "styleCommit":
+      case "styleClear": {
+        const lang = $("drawer").styleLanguage,
+          key = Object.keys(palette)[$("styleKey").selectedIndex];
+        const tokens = structuredClone(options.tokens || {});
+        tokens[lang] ??= {};
+        if (k === "styleClear") delete tokens[lang][key];
+        else
+          tokens[lang][key] = {
+            fg: $("styleFG").value,
+            bg: $("styleBG").value,
+            font: $("styleFont").value,
+          };
+        applyOptions({ ...options, tokens });
+        break;
+      }
       case "advanced":
         hide();
         advancedPanel();
@@ -4150,7 +4316,12 @@ async function go(cmd) {
       case "projectRemove":
         return await projectAction(k, arg);
       case "recentTab":
-        switchTo(byID(recency.find((id) => byID(id) && id !== current.id)));
+        {
+          const other = byID(
+            recency.find((id) => byID(id) && id !== current.id),
+          );
+          if (other) switchTo(other);
+        }
         break;
       case "eolLF":
       case "eolCRLF":
