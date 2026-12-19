@@ -7,7 +7,8 @@ user.GetWindowTextW.argtypes=[w.HWND,w.LPWSTR,c.c_int]
 user.GetWindowThreadProcessId.argtypes=[w.HWND,c.POINTER(w.DWORD)]
 cb=c.WINFUNCTYPE(w.BOOL,w.HWND,w.LPARAM)
 def window(proc,filename):
- for _ in range(160):
+ titles=set()
+ for _ in range(80):
   found=[]
   @cb
   def visit(h,_):
@@ -16,12 +17,13 @@ def window(proc,filename):
    if pid.value==proc.pid:
     title=c.create_unicode_buffer(1024)
     user.GetWindowTextW(h,title,len(title))
-    if filename in title.value and "Notepad++" in title.value:found.append(h)
+    titles.add(title.value)
+    if filename in title.value:found.append(h)
    return True
   user.EnumWindows(visit,0)
   if found:return found[0]
   time.sleep(.1)
- raise RuntimeError("Notepad++ document window not found")
+ raise RuntimeError("Notepad++ document window not found "+repr(sorted(titles)[:10])+" code="+str(proc.poll()))
 def cmd(h,n):
  res=c.c_size_t()
  if not user.SendMessageTimeoutW(h,273,n,0,2,4000,c.byref(res)):raise TimeoutError(n)
@@ -31,7 +33,7 @@ folder=Path("fixtures");folder.mkdir(exist_ok=True)
 for i,row in enumerate(cases):
  file=(folder/f"t{i}.txt").resolve()
  file.write_bytes(row["sample"].encode())
- proc=subprocess.Popen([str(Path("npp/notepad++.exe").resolve()),"-multiInst","-nosession","-noPlugin","-noUpdate",str(file)])
+ proc=subprocess.Popen([str(Path("npp/notepad++.exe").resolve()),"-multiInst","-nosession","-noPlugin",str(file)])
  try:
   h=window(proc,file.name)
   cmd(h,42007)
@@ -47,6 +49,7 @@ for i,row in enumerate(cases):
   if proc.poll() is None:proc.terminate()
   proc.wait(timeout=10)
  Path("comparison.json").write_text(json.dumps(cases,ensure_ascii=False,indent=2),encoding="utf-8")
+ if i>=2 and all("error" in r for r in cases[:i+1]):break
 bad=[x['id'] for x in cases if not x.get('match')]
 print(f"matched {len(cases)-len(bad)}/{len(cases)}")
 if bad:sys.exit(1)

@@ -1,3 +1,4 @@
+import { legacyRead, legacyWrite, legacyNames } from "./legacy.js";
 import mapping from "./korean.js";
 let kr, rev;
 function init() {
@@ -21,6 +22,7 @@ export const encodings = [
   "EUC-KR",
   "UTF-16LE",
   "UTF-16BE",
+  ...legacyNames,
 ];
 export const ends = { LF: "\n", CRLF: "\r\n", CR: "\r" };
 function strict(n, enc) {
@@ -46,6 +48,8 @@ export function decode(bytes, force) {
       if (!force && enc === "UTF-8") return decode(bytes, "CP949");
       throw Error(enc + " 디코딩 실패");
     }
+  } else if (legacyNames.includes(enc)) {
+    s = legacyRead(bytes, enc);
   } else {
     init();
     for (let i = 0; i < bytes.length; i++) {
@@ -89,19 +93,34 @@ export function encode(t, enc, eol) {
       );
     return out;
   }
+  if (legacyNames.includes(enc)) return legacyWrite(s, enc);
   init();
   const out = new Uint8Array(s.length * 2);
-  let pos = 0;
+  let pos = 0,
+    index = 0,
+    first,
+    count = 0;
   for (const c of s) {
+    index++;
     if (c.charCodeAt(0) < 128) {
       out[pos++] = c.charCodeAt(0);
       continue;
     }
     const n = rev.get(c);
-    if (!n) throw Error("저장 불가 · " + enc + "에서 표현할 수 없는 문자 " + c);
-    strict(n, enc);
+    try {
+      if (!n) throw Error();
+      strict(n, enc);
+    } catch {
+      first ??= index;
+      count++;
+      continue;
+    }
     out[pos++] = n >> 8;
     out[pos++] = n & 255;
   }
+  if (count)
+    throw Error(
+      enc + " 표현 불가 " + count + "자 · 첫 위치 " + first + "번째 문자",
+    );
   return out.slice(0, pos);
 }

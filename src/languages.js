@@ -1,3 +1,4 @@
+import { specs, modeFor } from "./modes.js";
 import { StreamLanguage } from "@codemirror/language";
 import { cpp } from "@codemirror/lang-cpp";
 import { go } from "@codemirror/lang-go";
@@ -172,4 +173,8 @@ export function outline(doc) {
       results.push({ line: i, label: match.slice(1).find(Boolean) });
   }
   return results;
+}
+for (const spec of specs) {
+  extra[spec[1]] = modeFor(spec);
+  for (const key of spec[2].split(" ")) extensions.set(key, spec[1]);
 }

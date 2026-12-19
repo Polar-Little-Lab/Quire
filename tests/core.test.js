@@ -1,3 +1,7 @@
+import fs from "node:fs";
+const byteFixtures = JSON.parse(
+  fs.readFileSync(new URL("./bytes.json", import.meta.url)),
+);
 import test from "node:test";
 import assert from "node:assert/strict";
 import { scan, apply, macro, formatJSON } from "../src/core.js";
@@ -22,7 +26,18 @@ lessons.forEach(([name, find, replace, rx, text], i) =>
 for (const enc of encodings)
   for (const eol of ["LF", "CRLF", "CR"])
     test(enc + " " + eol, () => {
-      const text = "가나다\n주문 1024\n";
+      if (byteFixtures[enc]) {
+        const [sample, hex] = byteFixtures[enc];
+        assert.equal(
+          Buffer.from(encode(sample, enc, eol)).toString("hex"),
+          hex,
+        );
+        assert.equal(decode(Buffer.from(hex, "hex"), enc).text, sample);
+        assert.throws(() => encode("😀", enc, eol));
+      }
+      const text = byteFixtures[enc]
+        ? byteFixtures[enc][0] + "\nABC\n"
+        : "가나다\n주문 1024\n";
       const b = encode(text, enc, eol);
       const actual = decode(b, enc);
       assert.equal(actual.text, text);

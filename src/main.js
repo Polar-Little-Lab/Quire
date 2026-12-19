@@ -1693,6 +1693,7 @@ function formatPane() {
     "인코딩 및 개행",
     note("현재 형식　" + current.enc + " · " + current.eol) +
       field("인코딩", select("enc", encodings, current.enc)) +
+      '<pre id="encodingSample" class="output"></pre>' +
       field("줄바꿈", select("eol", Object.keys(ends), current.eol)) +
       note(
         "문서에 적용한 뒤 저장해야 파일 형식이 바뀝니다. 표현할 수 없는 글자가 있으면 중단합니다.",
@@ -1708,6 +1709,36 @@ function formatPane() {
       '<p class="warn" id="formaterr"></p>',
     "파일과 검색",
   );
+  const sample = $("encodingSample");
+  $("enc").onchange = () => {
+    const name = $("enc").value;
+    try {
+      const bytes = current.bytes;
+      if (!bytes) {
+        sample.textContent =
+          encode(doc().toString(), name, current.eol).length +
+          "바이트 · 변환 가능";
+        return;
+      }
+      let result;
+      for (let n = 0; n < 4; n++) {
+        try {
+          result = decode(
+            bytes.subarray(0, Math.min(bytes.length, 1200 + n)),
+            name,
+          );
+          break;
+        } catch (err) {
+          if (n === 3 || bytes.length <= 1200 + n) throw err;
+        }
+      }
+      sample.textContent =
+        "원본을 " + name + "로 읽으면\n" + result.text.slice(0, 150);
+    } catch (e) {
+      sample.textContent = e.message;
+    }
+  };
+  $("enc").onchange();
 }
 function settings() {
   modal(
