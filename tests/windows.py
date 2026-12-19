@@ -39,7 +39,7 @@ for i,row in enumerate(cases):
   cmd(h,42007)
   cmd(h,ids[row["id"]])
   cmd(h,41006)
-  text=file.read_text(encoding="utf-8-sig")
+  text=file.read_bytes().hex() if row.get("hex") else file.read_text(encoding="utf-8-sig")
   row.update(npp=text,match=text==row["quire"])
   print(row['id'],repr(text),repr(row["quire"]),row['match'],flush=True)
  except Exception as error:
