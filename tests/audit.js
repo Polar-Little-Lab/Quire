@@ -845,9 +845,9 @@ window.audit = async () => {
   deep.FILE_LOADSESSION = docs.length;
   deep.C04 = decode(new Uint8Array([239,187,191,104,101,108,108,111])).text;
   deep.P05 = current.state.tabSize;
-  resetTabs([["example.txt","abcd"]]);
+  resetTabs([["example.txt","abcdefghijkl"]]);
   await go("record");
-  v().dispatch({changes:{from:0,insert:"x"},selection:{anchor:1},userEvent:"input.type"});
+  await go("deleteText");
   await go("record");
   $("times").value = "3";
   await go("macroPlay");

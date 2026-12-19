@@ -328,6 +328,7 @@ const infer = (n) =>
     html: "HTML",
     css: "CSS",
     md: "Markdown",
+    markdown: "Markdown",
     py: "Python",
   }[n.toLowerCase().split(".").pop()] ||
   "일반 텍스트";
@@ -595,6 +596,7 @@ function init(d, text) {
           schedule();
         if (u.docChanged) {
           d.rev++;
+          updatePreviews(d);
           const first = !d.dirty;
           d.dirty = true;
           if (first) tabs();
@@ -694,6 +696,53 @@ function setZoom(t) {
     .forEach((el) => el.classList.toggle("expanded", !!t));
   views.forEach((o) => o.view.requestMeasure());
 }
+import { renderPreview } from "./preview.js";
+const supportsPreview = d => !d.page && ["Markdown","JSON"].includes(d.lang);
+const previewLimit = 200000;
+function refreshPreview(d, i) {
+  const box = $("preview"+i);
+  if (!box) return;
+  const article = box.querySelector("article");
+  const applyButton = box.querySelector("button[data-op=applyJSON]");
+  const invalid = box.querySelector(".previewError");
+  if (!supportsPreview(d) || !d.preview || d !== views[i]?.d) {
+    box.remove();
+    return;
+  }
+  if (applyButton) applyButton.disabled = true;
+  try {
+    if (d.state.doc.length > previewLimit) throw Error("20만 자가 넘는 문서는 원문으로 편집하세요.");
+    const text = d.state.doc.toString();
+    renderPreview(article,d.lang,text);
+    invalid.hidden = true;
+    if (applyButton) applyButton.disabled = d.lock || d===watching || article.textContent === text;
+  } catch (e) {
+    article.replaceChildren();
+    invalid.textContent = e instanceof SyntaxError ? "JSON 문법을 확인하세요. " + e.message : e.message;
+    invalid.hidden = false;
+  }
+}
+function attachPreview(d,i) {
+  const host = $("host"+i);
+  if (!supportsPreview(d) || !d.preview) return;
+  const box = document.createElement("section");
+  box.id="preview"+i;
+  box.className="readPanel";
+  box.innerHTML='<div class="readTools">'+icon(d.lang==="JSON"?"json":"book")+
+    (d.lang==="JSON"?"정렬 미리보기":"문서 미리보기")+'<span class="end"></span>'+
+    (d.lang==="JSON"?btn("applyJSON","본문에 적용","check"):"")+
+    btn("togglePreview","","x","","미리보기 닫기")+
+    '</div><p class="previewError" role="status" hidden></p><article tabindex="0" aria-label="문서 미리보기"></article>';
+  host.parentElement.append(box);
+  refreshPreview(d,i);
+}
+function updatePreviews(d) {
+  clearTimeout(d.previewTimer);
+  if (!d.preview) return;
+  d.previewTimer=setTimeout(()=>views.forEach((row,i)=>{
+    if (row.d===d)refreshPreview(d,i);
+  }),200);
+}
 function mount() {
   clearViews();
   if (!root) root = leaf(current);
@@ -755,6 +804,7 @@ function mount() {
     if (node.size && !syncZoom)
       view.dom.style.setProperty("--size", node.size + "px");
     views.push({ d, node, view });
+    attachPreview(d,i);
     const num = $("pane" + i).querySelector(".paging input");
     if (num)
       num.onchange = () => loadPage(d, Math.floor(+num.value) - 1).catch(error);
@@ -1246,6 +1296,7 @@ function status() {
             (virtual ? " +" + virtualCount : ""),
         )
       : "") +
+    (supportsPreview(current) ? btn("togglePreview",current.preview?"원문만":"미리보기",current.preview?"file":"book") : "") +
     btn("language", current.lang, "code") +
     (current.large ? "경량 모드" : "") +
     (record ? btn("record", "기록 중 · " + ops.length, "stop", "record") : "") +
@@ -1952,8 +2003,9 @@ function settings() {
  })
    .map(([k, l]) => check(k, l, pref[k]))
    .join("")}</div>
- <div class="row">${btn("reset", "기본값 복원")}${btn("keys", "단축키 지정")}${btn("advanced", "편집 환경")}<span class="end"></span>${action("hide", "완료")}</div></div>`,
+ ${check("autoPreview","Markdown·JSON 파일을 열 때 미리보기 표시",get("autoPreview",true))}<div class="row">${btn("reset", "기본값 복원")}${btn("keys", "단축키 지정")}${btn("advanced", "편집 환경")}<span class="end"></span>${action("hide", "완료")}</div></div>`,
   );
+  $("autoPreview").onchange = e => set("autoPreview",e.target.checked);
   for (let k of [
     "mode",
     "size",
@@ -2016,7 +2068,9 @@ async function readFile(file,interactive=false) {
 }
 function addFile(f) {
   const { name, text, ...rest } = f;
-  return make(name, text, rest);
+  const d=make(name, text, rest);
+  d.preview=supportsPreview(d) && text.length<=previewLimit && get("autoPreview",true) && innerWidth>=800;
+  return d;
 }
 async function opened(files) {
   let last,
@@ -6169,6 +6223,26 @@ async function go(cmd) {
             ),
           "도구와 FAQ",
         );
+        break;
+      case "togglePreview":
+        if (supportsPreview(current)) {
+          current.preview = !current.preview;
+          views.forEach(({d,view},i)=>{
+            if(d!==current)return;
+            $("preview"+i)?.remove();
+            attachPreview(d,i);
+            view.requestMeasure();
+          });
+          status();
+        }
+        break;
+      case "applyJSON":
+        if(current.lang==="JSON" && current.preview && doc().length<=previewLimit){
+          const before=doc().toString();
+          const next=formatJSON(before,false);
+          if(next!==before)change({from:0,to:doc().length,insert:next});
+          v().focus();
+        }
         break;
       case "pretty":
       case "compact":

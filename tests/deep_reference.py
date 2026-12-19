@@ -71,14 +71,17 @@ def deepSession():
   record("RC3_FILE_LOADSESSION",send(h,2031,1,0))
 @stage
 def deepMacro():
- with fixture("abcd"):
-  run("MACRO_STARTRECORDINGMACRO");send(editor,258,ord("x"));run("MACRO_STOPRECORDINGMACRO")
+ with fixture("abcdefghijkl"):
+  sel(0,0);run("MACRO_STARTRECORDINGMACRO");run(42006);run("MACRO_STOPRECORDINGMACRO")
   win=panel("MACRO_RUNMULTIMACRODLG")
   record("RC3_MACRO_UI",[(k,label(x)) for x,k in children(win) if k in ["Button","Edit"]]);radio=next(x for x,k in children(win) if k=="Button" and label(x)=="Run")
   send(radio,245);time.sleep(.1)
   edit(fields(win)[0],"3")
   assert label(fields(win)[0])=="3" and send(radio,240)==1
-  press(win,"run");time.sleep(.5);record("RC3_MACRO_RUNMULTIMACRODLG",body())
+  record("RC3_BEFORE_MACRO",body())
+  send(win,273,1,0)
+  time.sleep(.4)
+  record("RC3_MACRO_RUNMULTIMACRODLG",body())
 @stage
 def deepChars():
  with fixture("A~Z"):

@@ -1224,3 +1224,59 @@ dialog.appearance { width:min(540px,94vw) }
 .commandList button:hover svg,.commandList button:focus-visible svg { color:var(--blue) }
 .commandList button small { color:var(--dim); white-space:nowrap }
 
+
+/* Suggestions stay in the interface font even for Paper's serif editor. */
+.cm-editor .cm-tooltip.cm-tooltip-autocomplete {
+  border:1px solid var(--line); border-radius:12px; overflow:hidden;
+  background:var(--bg); color:var(--text);
+  box-shadow:0 8px 26px var(--shade),0 2px 5px var(--shade);
+}
+.cm-editor .cm-tooltip.cm-tooltip-autocomplete > ul {
+  font:14px -apple-system,BlinkMacSystemFont,"Apple SD Gothic Neo","Noto Sans CJK KR",sans-serif;
+  padding:5px; min-width:min(248px,78vw); max-width:min(420px,85vw); max-height:250px;
+  scroll-padding:5px;
+}
+.cm-editor .cm-tooltip.cm-tooltip-autocomplete > ul > li {
+  border-radius:7px; padding:0 10px; line-height:34px; height:34px;
+}
+.cm-editor .cm-tooltip.cm-tooltip-autocomplete > ul > li:hover {background:var(--hover)}
+.cm-editor .cm-tooltip.cm-tooltip-autocomplete > ul > li[aria-selected=true] {
+  background:var(--tint); color:var(--blue);
+}
+.cm-editor .cm-completionIcon {width:26px; padding:0; opacity:1; color:var(--dim)}
+.cm-editor .cm-completionIcon-text:after {content:"T"; font:600 14px Georgia,serif}
+.cm-editor .cm-tooltip.cm-tooltip-autocomplete > ul > li[aria-selected=true]:after {content:"↵";float:right;margin-left:12px;opacity:.7;font-size:15px}
+.cm-editor .cm-completionMatchedText { color:var(--blue); font-weight:650; text-decoration:none }
+.cm-editor .cm-completionDetail {font-size:12px; color:var(--dim); font-style:normal}
+.appearance .switches { margin-bottom:8px }
+.appearance .settings > .tick { margin-bottom:12px }
+.readPanel { display:flex; flex-direction:column; flex:1; min-width:0; border-left:1px solid var(--line); background:var(--bg) }
+.readTools { display:flex; align-items:center; gap:8px; padding:7px 12px 7px 18px; font-weight:600; font-size:13px; border-bottom:1px solid var(--line); color:var(--dim) }
+.readTools button { color:var(--blue) }
+.readPanel article { overflow:auto; flex:1; padding:26px clamp(18px,3vw,52px) 60px; font-size:var(--size); line-height:1.75; word-break:keep-all; overflow-wrap:anywhere; user-select:text }
+.readPanel article > :first-child {margin-top:0}
+.readPanel article :is(h1,h2,h3,h4,h5,h6) { margin:1.45em 0 .5em; line-height:1.4; color:var(--text); letter-spacing:-.035em }
+.readPanel article h1 {font-size:1.85em}
+.readPanel article h2 {font-size:1.4em}
+.readPanel article h3 {font-size:1.16em}
+.readPanel article p {margin:.65em 0}
+.readPanel blockquote {border-left:3px solid var(--blue); margin:1.25em 0; padding:4px 18px; background:var(--tint);border-radius:0 9px 9px 0}
+.readPanel article :is(ol,ul) {padding-left:1.5em}
+.readPanel article li:has(>input) {list-style:none}
+.readPanel article input {margin-left:-1.35em}
+.readPanel table { border-collapse:collapse; width:100%; font-size:.93em; margin:16px 0 }
+.readPanel :is(th,td) {padding:8px 12px; text-align:left; border:1px solid var(--line)}
+.readPanel th,.readPanel code,.readPanel pre {background:var(--bar)}
+.readPanel pre,.readPanel code {font: .92em/1.65 Menlo,monospace; border-radius:6px; padding:2px 5px}
+.readPanel pre {padding:16px;overflow:auto;white-space:pre; margin:1em 0}
+.readPanel pre code {padding:0;font:inherit}
+.readPanel .readJSON {border:0; max-height:none; background:transparent; padding:0; white-space:pre; margin:0; overflow:visible}
+.readPanel .jsonKey,.readLink { color:var(--blue) }
+.readPanel .jsonStr { color:var(--str) }
+.readPanel .jsonNum { color:var(--kw) }
+.previewError { margin:20px; color:var(--red); overflow-wrap:anywhere; line-height:1.7 }
+@media(max-width:680px){
+  .canvas:has(.readPanel) {flex-direction:column}
+  .readPanel {min-height:0;border-left:0;border-top:1px solid var(--line)}
+  .canvas:has(.readPanel) .minimap {display:none}
+}
