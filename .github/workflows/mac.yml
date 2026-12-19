@@ -120,6 +120,7 @@ jobs:
           if (!$asset.digest -and $sig.Status -ne "Valid") { throw "Unverified reference" }
           node tests/parity.mjs
           node tests/langcheck.mjs
+      - run: python tests/reference.py
       - run: python tests/windows.py
       - if: always()
         uses: actions/upload-artifact@v4
@@ -128,6 +129,7 @@ jobs:
           path: |
             comparison.json
             language-results.json
+            reference.json
           if-no-files-found: warn
 
   publish:
