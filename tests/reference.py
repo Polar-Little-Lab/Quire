@@ -520,3 +520,14 @@ def virtualMode():
   sci(2186,0)
   record("OVERWRITE",[before,state,sci(2187),body()])
 
+
+@stage
+def replayEvidence():
+ with fixture("abcdef"):
+  run("MACRO_STARTRECORDINGMACRO");run(42006);run("MACRO_STOPRECORDINGMACRO")
+  run("MACRO_PLAYBACKRECORDEDMACRO");record("REPLAY_DELETE",body())
+ with fixture("abc"):
+  run("MACRO_STARTRECORDINGMACRO")
+  send(editor,258,ord("x"));record("RECORD_CHAR",body())
+  run("MACRO_STOPRECORDINGMACRO")
+  run("MACRO_PLAYBACKRECORDEDMACRO");record("REPLAY_CHAR",body())

@@ -1,3 +1,4 @@
+import {checkShortcuts} from "./shortcutCheck.js";
 import {functionList,callContext} from "./signatures.js";
 import {parseSettings,readStyles,readLanguage,writeLanguage} from "./notepadXml.js";
 import {bytePosition,columnPosition} from "./position.js";
@@ -3674,9 +3675,7 @@ function advancedPanel() {
           if (seen.has(sig)) throw Error("중복 단축키 " + sig);
           seen.add(sig);
         }
-        return toast(
-          "XML 구문과 키 중복 검사 완료 · " + seen.size + "개 · 설정 변경 없음",
-        );
+        return toast(await checkShortcuts(await file.arrayBuffer(),seen.size));
       }
       const next = safeOptions(JSON.parse(data));
       const diffs = Object.keys(next).filter(
@@ -3790,6 +3789,7 @@ function coveragePanel() {
           "전체",
         ),
       ) +
+      field("개발 우선순위",select("matrixPhase",["전체","P0","P1","P2","X"],"전체"))+
       field(
         "작업 범위",
         select("matrixScope", ["전체", "기존", "추가 검토"], "전체"),
@@ -3798,10 +3798,12 @@ function coveragePanel() {
   );
   const refresh = () => {
     const query = $("matrixText").value.trim().toLowerCase();
+    const phase=$("matrixPhase").value;
     const status = $("matrixStatus").value,
       scope = $("matrixScope").value;
     const result = rows.filter(
       (r) =>
+        (phase==="전체"||phase===r[8])&&
         (status === "전체" || status === r[3]) &&
         (scope === "전체" || scope === r[6]) &&
         r.join(" ").toLowerCase().includes(query),
@@ -3809,21 +3811,21 @@ function coveragePanel() {
     $("matrixCount").textContent = result.length + " / " + rows.length + "개";
     $("matrixRows").innerHTML = result
       .map(
-        ([id, group, desc, status, out, ref, subset, req]) =>
+        ([id, group, desc, status, out, ref, subset, req,phase,evidence]) =>
           "<details><summary>" +
-          esc(group + " · " + desc.split("·").at(-1) + " · " + status) +
+          esc(phase+" · "+group + " · " + desc.split("·").at(-1) + " · " + status) +
           "<br><small>" +
           esc(id) +
           "</small></summary><p>" +
           esc(req) +
           "</p>" +
           note(esc(out || "원본과 동작 비교가 필요합니다.")) +
-          note(esc(ref)) +
+          note(esc(ref)) +note(esc(evidence)) +
           "</details>",
       )
       .join("");
   };
-  $("matrixText").oninput =
+  $("matrixPhase").onchange=$("matrixText").oninput =
     $("matrixStatus").onchange =
     $("matrixScope").onchange =
       refresh;

@@ -27,7 +27,7 @@ const matrix = fs
     );
     if (fields.length !== 13)
       throw Error("Malformed coverage row " + fields[0]);
-    return [0, 1, 3, 6, 9, 11, 12, 4].map((i) => fields[i]);
+    return [0, 1, 3, 6, 9, 11, 12, 4, 2, 10].map((i) => fields[i]);
   });
 if (
   matrix.length !== 496 ||
