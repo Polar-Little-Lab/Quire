@@ -1,6 +1,5 @@
 exec(open("tests/bridge.py").read().split('send(op="open"')[0])
 def menu(n):click('more');click('menu:'+n)
-click("dismissHint")
 send(op='workspace',items=[dict(name='pay.txt',ref='one',path='/data/pay.txt',size=19,webkitRelativePath='data/pay.txt')])
 menu("project1");click("projectFolder");click("projectSearch")
 p.fill("#needle","beta");p.fill("#substitute","완료")

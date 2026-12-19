@@ -1,9 +1,9 @@
-exec(open("tests/ui.py").read().split("click('demo')")[0])
+exec(open("tests/ui.py").read().split("# START_DEMO")[0])
 import tempfile
 p.set_default_timeout(6000)
 def panes():return p.locator('.pane').count()
 def command(op):click('more');click('menu:'+op)
-click('demo')
+click('help');click('demo')
 click('settings');click('theme:2');p.select_option('#mode',label='다크');click('hide')
 click('split');click('pairSplit:3')
 assert panes()==2

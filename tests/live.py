@@ -1,4 +1,4 @@
-exec(open("tests/ui.py").read().split("click('demo')")[0])
+exec(open("tests/ui.py").read().split("# START_DEMO")[0])
 import tempfile
 with tempfile.TemporaryDirectory() as tmp:
  path=Path(tmp)/'test.log'

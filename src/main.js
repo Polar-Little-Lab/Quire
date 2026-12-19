@@ -279,7 +279,7 @@ function run(p) {
     workers.add(cancel);if(p.ops)macroAbort=cancel;
     worker.onmessage = (e) => done(e.data.error, e.data);
     worker.onerror = () =>
-      done("검색 엔진을 열 수 없습니다. 최신 브라우저를 사용하세요.");
+      done("검색 엔진을 열 수 없습니다. Quire를 다시 열어 주세요.");
     worker.postMessage(p);
   });
 }
@@ -1214,8 +1214,7 @@ function tabs() {
     "<hr>" +
     btn("tree", "폴더 열기", "open") +
     explorer() +
-    btn("folder", "폴더에서 찾기", "search") +
-    btn("demo", "연습용 파일 열기", "book") +
+    btn("folder", "폴더에서 찾기", "find") +
     btn("recovery", "세션과 복구", "undo");
   $("title").textContent = current.name + (current.dirty ? " •" : "");
   document.title = current.name + " — Quire";
@@ -1279,7 +1278,7 @@ function look() {
     (pref.tools ? " full" : "")+(windowMode==="focusMode"?" quietMode":windowMode==="mini"?" miniMode":"");
   document.body.style.setProperty("--size", pref.size + "px");
   $("nav").innerHTML =
-    '<div class="logo"><b>Q</b>Quire</div>' +
+    '<div class="logo"><img alt="" width="32" height="32" src="data:image/svg+xml,' + encodeURIComponent(APP_ICON) + '">Quire</div>' +
     btn("side", "", "side", "", "문서 목록") +
     btn("tabOptions", "", "compare", "", "탭 관리") +
     btn("new", "", "new", "", "새 문서") +
@@ -1343,6 +1342,9 @@ function closeDrawer() {
 }
 function modal(name, body, wide = false) {
   $("modal").className = wide ? "wide" : "";
+  const panel = $("modal");
+  if (name === "가이드 및 FAQ") panel.classList.add("guide");
+  if (name === "설정 · 테마 및 모양") panel.classList.add("appearance");
   $("modal").innerHTML =
     '<div class="dh"><h3>' +
     name +
@@ -1350,7 +1352,13 @@ function modal(name, body, wide = false) {
     btn("hide", "", "x", "", "닫기") +
     "</div>" +
     body;
-  if (!$("modal").open) $("modal").showModal();
+  if (!panel.open) panel.showModal();
+  if (panel.matches(".guide,.appearance")) {
+    const target = panel.querySelector(".lesson aside .chosen, .dh h3");
+    if (target.tagName === "H3") target.tabIndex = -1;
+    target.focus({preventScroll:true});
+    if (panel.matches(".guide")) target.scrollIntoView({block:"nearest", inline:"nearest"});
+  }
 }
 function hide() {
   if (merger) {
@@ -1416,13 +1424,12 @@ function help(page = "연습장", custom = false) {
         "</h2>" +
         guide[page]
           .map(([t, b]) => "<h4>" + esc(t) + "</h4>" + note(esc(b)))
-          .join("") +
-        btn("help:", "연습장 열기", "play", "primary");
+          .join("");
   modal(
     "가이드 및 FAQ",
     '<div class="lesson"><aside>' +
       links +
-      btn("matrix", "기능 대조표", "book") +
+      (page === "연습장" ? btn("demo", "연습용 파일 열기", "book") : "") +
       '</aside><div class="lessonbody">' +
       body +
       "</div></div>",
@@ -1924,8 +1931,9 @@ function formatPane() {
 function settings() {
   modal(
     "설정 · 테마 및 모양",
-    `<div class="settings"><div class="cards">${presets.map((x, i) => `<button class="card c${i} ${pref.theme === i ? "sel" : ""}" data-op="theme:${i}"><span><i></i><b></b></span>${"ABC"[i]}　${x}</button>`).join("")}</div>
- ${field("화면 모드", select("mode", ["시스템", "라이트", "다크"], pref.mode))}
+    `<div class="settings"><div class="cards">${presets.map((x, i) => `<button class="card c${i} ${pref.theme === i ? "sel" : ""}" aria-pressed="${pref.theme === i}" data-op="theme:${i}"><span><i></i><b></b></span>${"ABC"[i]} · ${x}</button>`).join("")}</div>
+ ${note("테마를 바꾸면 글자 크기와 표시 항목에 기본값이 적용됩니다.")}
+ <div class="duo displayOptions">${field("화면 모드", select("mode", ["시스템", "라이트", "다크"], pref.mode))}
  ${field(
    "본문 글자 크기",
    select(
@@ -1934,7 +1942,7 @@ function settings() {
      pref.size,
    ),
  )}
- <div class="duo">${Object.entries({
+ </div><div class="duo switches">${Object.entries({
    side: "문서 목록",
    tools: "도구 막대",
    nums: "행 번호",
@@ -1944,7 +1952,7 @@ function settings() {
  })
    .map(([k, l]) => check(k, l, pref[k]))
    .join("")}</div>
- ${note("테마를 고르면 해당 레이아웃 기본값이 적용됩니다. 아래 항목을 개별적으로 바꿀 수 있어요.")}<div class="row">${btn("reset", "기본값 복원")}${btn("keys", "단축키 지정")}${btn("advanced", "편집 환경")}<span class="end"></span>${action("hide", "완료")}</div></div>`,
+ <div class="row">${btn("reset", "기본값 복원")}${btn("keys", "단축키 지정")}${btn("advanced", "편집 환경")}<span class="end"></span>${action("hide", "완료")}</div></div>`,
   );
   for (let k of [
     "mode",
@@ -2071,7 +2079,7 @@ function save(as = false, copy = false) {
   }
   if (as || /^제목 없음/.test(name)) {
     name = prompt(
-      "다운로드할 파일 이름",
+      "사본 이름",
       name.replace(/^제목 없음 (\d+)$/, "메모-$1") +
         (name.includes(".") ? "" : ".txt"),
     );
@@ -2092,7 +2100,7 @@ function save(as = false, copy = false) {
   remember(d);
   refreshFloat(d);
   tabs();
-  toast("다운로드 요청됨 · 원본은 그대로 유지됩니다.");
+  toast("사본 저장 요청 · 원본은 유지됩니다.");
 }
 function replaceDisk(d, f) {
   if (!docs.includes(d) || d === watching || d.lock || d.page)
@@ -2276,7 +2284,7 @@ function folder() {
         '<input id="glob" placeholder="*.log;*.txt" value="*">',
       ) +
       note(
-        "기본 동작은 탭에서 변경합니다. Mac 작업 공간의 닫힌 파일만 선택하면 원본 백업 후 저장할 수 있습니다. 잠금·로그 추적·대용량은 제외합니다.",
+        "변경 사항은 탭에서 먼저 확인할 수 있습니다. 작업 공간에서 닫힌 파일만 선택하면 백업 후 원본에 저장할 수 있습니다.",
       ) +
       '<div class="row">' +
       action("review", "변경 미리보기") +
@@ -2492,7 +2500,7 @@ function tailPane() {
       btn("errors", "ERROR 행에 북마크", "marks") +
       btn("copymarks", "북마크 행 복사", "copy") +
       note(
-        "웹에서는 열린 파일을 다시 읽지 못할 수 있습니다. 변경이 감지되지 않으면 파일을 다시 여세요.",
+        "추적 중에는 읽기 전용입니다. 파일이 교체되거나 잘리면 다시 열어 주세요.",
       ),
     "반복 작업",
   );
@@ -2977,7 +2985,7 @@ function toolsPane() {
           '<pre class="output" id="toolOutput">' +
           esc(toolOutput) +
           "</pre>"
-      : note("Finder와 외부 프로그램은 Mac 앱에서 사용할 수 있습니다."),
+      : note("Finder와 외부 프로그램은 현재 창에서 사용할 수 없습니다."),
     "확장과 실행",
   );
 }
@@ -3583,13 +3591,13 @@ function applyColors() {
 function systemPanel(){
  show("systemPanel","파일·검색·성능 설정",
  check("tabBelow","편집기 아래에 탭 표시",!!pref.tabBelow)+
- check("externalNotice","Mac 앱으로 돌아올 때 파일 변경 알림",pref.externalNotice!==false)+
+ check("externalNotice","Quire로 돌아올 때 파일 변경 알림",pref.externalNotice!==false)+
  field("언어 분석 한도 (백만 자)",select("analysisLimit",[1,2,4,8,16],pref.analysisLimit||4))+
  field("단어에 포함할 기호",'<input maxlength="20" id="wordChars" value="'+esc(pref.wordChars||"")+'">')+
  field("검색 기록 한도 (0은 기록 안 함)",select("historyCap",[0,5,10,20,50],pref.historyCap||0))+
  note("검색어는 기기에 평문으로 보관됩니다. 0으로 변경하면 검색 기록을 지웁니다.")+
  action("systemSave","적용")+
- (native?'<h4>Mac 폴더 및 백업</h4><div id="folderStatus"></div>'+btn("chooseDirectory:start","기본 폴더 선택")+btn("resetDirectory:start","최근 사용 폴더로")+btn("chooseDirectory:backup","백업 폴더 선택")+btn("resetDirectory:backup","백업 폴더 초기화")+field("파일별 버전 백업 한도 (0은 무제한)",'<input type="number" id="backupCount" min="0" max="500">')+btn("backupLimit","보관 한도 적용"):""))
+ (native?'<h4>폴더 및 백업</h4><div id="folderStatus"></div>'+btn("chooseDirectory:start","기본 폴더 선택")+btn("resetDirectory:start","최근 사용 폴더로")+btn("chooseDirectory:backup","백업 폴더 선택")+btn("resetDirectory:backup","백업 폴더 초기화")+field("파일별 버전 백업 한도 (0은 무제한)",'<input type="number" id="backupCount" min="0" max="500">')+btn("backupLimit","보관 한도 적용"):""))
  native?.postMessage({op:"directoryInfo"})
 }
 window.addEventListener("focus",()=>{
@@ -3793,71 +3801,7 @@ document.addEventListener("contextmenu", (e) => {
   );
 });
 
-function coveragePanel() {
-  const rows = APP_MATRIX;
-  show(
-    "matrix",
-    "Notepad++ 기능 대조표",
-    note(
-      "Windows 원본 v8.9.9.1 기준입니다. ‘표본 일치’는 지정한 예제의 결과만 같다는 의미입니다. 항목을 펼치면 수용 기준과 검증 범위를 볼 수 있습니다.",
-    ) +
-      field(
-        "기능·명령·요구 ID",
-        '<input id="matrixText" placeholder="예) 인코딩, E06, TAB1">',
-      ) +
-      field(
-        "검증 상태",
-        select(
-          "matrixStatus",
-          ["전체", ...new Set(rows.map((r) => r[3]))],
-          "전체",
-        ),
-      ) +
-      field("개발 우선순위",select("matrixPhase",["전체","P0","P1","P2","X"],"전체"))+
-      field(
-        "작업 범위",
-        select("matrixScope", ["전체", "기존", "추가 검토"], "전체"),
-      ) +
-      '<p id="matrixCount"></p><div id="matrixRows"></div>',
-  );
-  const refresh = () => {
-    const query = $("matrixText").value.trim().toLowerCase();
-    const phase=$("matrixPhase").value;
-    const status = $("matrixStatus").value,
-      scope = $("matrixScope").value;
-    const result = rows.filter(
-      (r) =>
-        (phase==="전체"||phase===r[8])&&
-        (status === "전체" || status === r[3]) &&
-        (scope === "전체" || scope === r[6]) &&
-        r.join(" ").toLowerCase().includes(query),
-    );
-    $("matrixCount").textContent = result.length + " / " + rows.length + "개";
-    $("matrixRows").innerHTML = result
-      .map(
-        ([id, group, desc, status, out, ref, subset, req,phase,evidence]) =>
-          "<details><summary>" +
-          esc(phase+" · "+group + " · " + desc.split("·").at(-1) + " · " + status) +
-          "<br><small>" +
-          esc(id) +
-          "</small></summary><p>" +
-          esc(req) +
-          "</p>" +
-          note(esc(out || "원본과 동작 비교가 필요합니다.")) +
-          note(esc(ref)) +note(esc(evidence)) +
-          "</details>",
-      )
-      .join("");
-  };
-  $("matrixPhase").onchange=$("matrixText").oninput =
-    $("matrixStatus").onchange =
-    $("matrixScope").onchange =
-      refresh;
-  refresh();
-}
-
 const moreOps = {systemPanel:"파일·검색·성능 설정",incrementalFind:"입력 즉시 찾기",
-  matrix: "Notepad++ 기능 대조표",
   VIEW_GOTO_START: "현재 탭 맨 앞으로",
   VIEW_GOTO_END: "현재 탭 맨 뒤로",
   project1: "프로젝트 패널 1",
@@ -4156,7 +4100,6 @@ function settingsMenu() {
     ["transforms", "문자 변환과 행 정렬"],
     ["settings", "설정", "⌘,"],
     ["help", "가이드 · FAQ"],
-    ["demo", "연습용 파일 열기"],
     ...Object.entries(actions),
     ...Object.entries(moreOps),
     ...Object.entries(cmds).map(([id, [label]]) => [id, label]),
@@ -4232,7 +4175,7 @@ async function go(cmd) {
           k,
           "클립보드 형식",
           note(
-            "바이너리는 현재 인코딩으로 왕복 가능한 선택 영역만 다룹니다. 브라우저는 바이너리 사본을 이 창에서만 보관합니다.",
+            "바이너리는 현재 인코딩으로 왕복 가능한 선택 영역만 다룹니다.",
           ) +
             Object.entries({
               copyText: "복사",
@@ -4366,8 +4309,8 @@ async function go(cmd) {
                 "언어 모드 " + Object.keys(langs).length,
                 "인코딩 " + encodings.length,
                 "확장 " + installed.length,
-                "자동 복구 " + auto,
-                "네이티브 " + !!native,
+                "자동 복구 " + (auto ? "켬" : "끔"),
+
               ].join("\n"),
             ) +
             "</pre>",
@@ -4424,10 +4367,6 @@ async function go(cmd) {
         break;
       case "order":
         sortOpen(arg);
-        break;
-      case "matrix":
-        hide();
-        coveragePanel();
         break;
       case "tokenStyle": {
         const lang = current.lang;
@@ -4740,7 +4679,7 @@ async function go(cmd) {
       }
       case "instanceMove":case "instanceCopy":{
         const token=current.token||current.page?.token
-        if(!native)throw Error("독립 창은 Mac 앱에서만 지원합니다.")
+        if(!native)throw Error("독립 창은 이 창에서 사용할 수 없습니다.")
         if(!token||current.dirty||current.page?.edit||watching===current||saves.size||current.changedDuringTail||floating?.d===current)throw Error("동기화·추적을 끝내고 파일을 먼저 저장하세요.")
         native.postMessage({op:"independent",token,move:k==="instanceMove",rev:current.rev})
         break
@@ -5233,7 +5172,9 @@ async function go(cmd) {
       case "theme":
       case "reset":
         pref = {
+          ...pref,
           ...defaults(k === "reset" ? pref.theme : +arg),
+          indent: pref.indent, unicode: pref.unicode,
           mode: pref.mode,
         };
         look();
@@ -5257,6 +5198,7 @@ async function go(cmd) {
         closeDoc(d || current);
         break;
       case "demo": {
+        hide();
         const log = make("events.log", sample);
         make(
           "orders.sql",
@@ -5569,7 +5511,7 @@ async function go(cmd) {
           replaceDisk(d, f);
         } else
           throw Error(
-            "Mac 앱에서 직접 연 파일을 선택하세요. 브라우저는 원본에 다시 접근할 수 없습니다.",
+            "파일 → 열기로 원본 파일을 먼저 여세요.",
           );
         break;
       }
@@ -5884,7 +5826,7 @@ async function go(cmd) {
         break;
       }
       case "topmost":
-        if(!native)throw Error("항상 위는 Mac 앱에서 사용할 수 있습니다.")
+        if(!native)throw Error("항상 위는 현재 창에서 사용할 수 없습니다.")
         alwaysAbove=!alwaysAbove
         native.postMessage({op:k,above:alwaysAbove})
         toast(alwaysAbove?"항상 위 켜짐":"항상 위 꺼짐")
@@ -6422,21 +6364,6 @@ document.addEventListener("drop", (e) => {
     }
   }
 });
-function welcome() {
-  if (!get("seen", false)) {
-    $("hint").innerHTML =
-      icon("book") +
-      " 처음 쓰시나요? " +
-      btn("demo", "연습용 파일 열기") +
-      btn("help", "정규식 3분 연습", "right") +
-      btn("dismissHint", "", "x", "end", "안내 닫기");
-    $("hint").hidden = false;
-    $("hint").onclick = () => {
-      $("hint").hidden = true;
-      set("seen", true);
-    };
-  }
-}
 const storeKey = "quire04:" + location.pathname;
 let auto = !link && !window.quireIndependent && get("auto04", true),
   sessionReady = false,
@@ -6925,7 +6852,6 @@ async function start() {
         "개 복원 · 원본과 분리된 복구 사본입니다." +
         restoreWarning,
     );
-  if (!restored && !get("seen", false)) welcome();
   for (const msg of waiting) window.quireReceive(msg);
 }
 function recovery() {
@@ -6964,7 +6890,7 @@ function recovery() {
       btn("exportSession", "세션 파일 내보내기", "save") +
       btn("importSession", "세션 파일 열기", "open") +
       (native
-        ? "<h4>Mac 저장 전 백업</h4>" +
+        ? "<h4>저장 전 백업</h4>" +
           select(
             "backupMode",
             ["사용 안 함", "최근 1개", "버전별 보관"],
@@ -7274,7 +7200,7 @@ function savePages(d, as, copy) {
   setTimeout(() => URL.revokeObjectURL(url), 60000);
   if (!copy) d.dirty = false;
   tabs();
-  toast("전체 사본 다운로드 요청 · 원본 유지");
+  toast("전체 사본 저장 요청 · 원본 유지");
 }
 async function largeOpen(source) {
   const original = await readPage(source, 0);

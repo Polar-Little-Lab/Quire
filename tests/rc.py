@@ -1,6 +1,5 @@
-exec(open('tests/ui.py').read().split("click('demo')")[0])
+exec(open('tests/ui.py').read().split("# START_DEMO")[0])
 def menu(n):click('more');click('menu:'+n)
-click('dismissHint')
 ed=p.locator('.cm-content').first
 ed.fill('<root>text</root>')
 menu("language");click("lang:XML")

@@ -1,4 +1,4 @@
-exec(open("tests/ui.py").read().split("click('help')")[0])
+exec(open("tests/ui.py").read().split("# AFTER_DEMO")[0])
 click('tabOptions')
 p.locator("#modal").screenshot(path="dist/Tabs.png")
 for width in [390,920]:

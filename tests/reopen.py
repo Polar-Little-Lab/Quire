@@ -1,4 +1,4 @@
-exec(open("tests/ui.py").read().split("click('demo')")[0])
+exec(open("tests/ui.py").read().split("# START_DEMO")[0])
 p.locator("#openFile").set_input_files(dict(name="scroll.txt",mimeType="text/plain",buffer=b"test line\n"*2000))
 p.locator("#title",has_text="scroll.txt").wait_for()
 p.locator(".cm-content").click()

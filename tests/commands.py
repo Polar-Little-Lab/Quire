@@ -1,4 +1,4 @@
-exec(open("tests/ui.py").read().split("click('demo')")[0])
+exec(open("tests/ui.py").read().split("# START_DEMO")[0])
 p.locator('.cm-content').fill('10\n2\n3')
 click('more');click('menu:transforms')
 click('transform:SORTLINES_INTEGER_ASCENDING')

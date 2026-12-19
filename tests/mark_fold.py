@@ -1,6 +1,5 @@
 exec(open("tests/bridge.py").read().split('send(op="open"')[0])
 def menu(n):click('more');click('menu:'+n)
-click('dismissHint')
 ed=p.locator(".cm-content").first
 ed.fill('alpha beta alpha')
 ed.focus();key("Control+Home")

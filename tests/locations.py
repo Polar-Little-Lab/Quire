@@ -1,5 +1,4 @@
-exec(open("tests/ui.py").read().split("click('demo')")[0])
-click("dismissHint")
+exec(open("tests/ui.py").read().split("# START_DEMO")[0])
 ed=p.locator(".cm-content").first
 ed.fill("가나다\nA😀B")
 def jump(n,byte=True,col=1):

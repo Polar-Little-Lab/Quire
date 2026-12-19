@@ -1,7 +1,6 @@
-exec(open("tests/ui.py").read().split("click('demo')")[0])
+exec(open("tests/ui.py").read().split("# START_DEMO")[0])
 import json
 def menu(n):click("more");click("menu:"+n)
-click("dismissHint")
 ed=p.locator('.cm-content').first
 ed.fill("A😀B");ed.focus();key("Control+Home");key("ArrowRight");key("Insert")
 p.keyboard.type("X")

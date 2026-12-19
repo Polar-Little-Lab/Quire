@@ -23,7 +23,9 @@ t=time.monotonic()
 p.goto(Path('dist/Quire.html').resolve().as_uri())
 p.wait_for_selector('.cm-content')
 print('startup',round((time.monotonic()-t)*1000))
-click('demo')
+# START_DEMO
+click('help');click('demo')
+# AFTER_DEMO
 click('help')
 p.select_option('#example',index=2)
 p.locator("#result",has_text="order_id=2048").wait_for()

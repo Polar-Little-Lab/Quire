@@ -1,4 +1,4 @@
-exec(open("tests/ui.py").read().split("click('demo')")[0])
+exec(open("tests/ui.py").read().split("# START_DEMO")[0])
 import tempfile
 p.set_default_timeout(15000)
 with tempfile.TemporaryDirectory() as tmp:

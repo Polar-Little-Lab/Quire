@@ -17,7 +17,8 @@ def press(win,*names):
  b=next(x for x,cls in children(win) if cls=="Button" and label(x).lower() in names)
  user.PostMessageW(b,245,0,0);time.sleep(.25)
 def picker(win,target):
- x=next(x for x in fields(win) if user.GetDlgCtrlID(x)==1001)
+ time.sleep(.55)
+ x=next((x for x in fields(win) if user.GetDlgCtrlID(x)==1001),fields(win)[-1])
  edit(x,str(target));time.sleep(.25)
  if label(x)!=str(target):raise ValueError("incomplete selection")
  user.PostMessageW(next(x for x,cls in children(win) if cls=="Button" and user.GetDlgCtrlID(x)==1),245,0,0)
@@ -47,7 +48,7 @@ for op in ["SEARCH_FIND","SEARCH_REPLACE","SEARCH_MARK","S10"]:stage(lambda:deep
 @stage
 def deepGo():
  with fixture("aaa\nbbb\nccc"):
-  win=panel("SEARCH_GOTOLINE");edit(fields(win)[0],"3");press(win,"go","go!")
+  win=panel("SEARCH_GOTOLINE");record("RC3_GO_UI",[(k,label(x)) for x,k in children(win) if k in ["Button","Edit"]]);edit(fields(win)[0],"3");press(win,"go","go!")
   record("RC3_SEARCH_GOTOLINE",selection())
 @stage
 def deepInc():
@@ -72,11 +73,12 @@ def deepMacro():
  with fixture("abcd"):
   run("MACRO_STARTRECORDINGMACRO");send(editor,258,ord("x"));run("MACRO_STOPRECORDINGMACRO")
   win=panel("MACRO_RUNMULTIMACRODLG")
-  edit(fields(win)[0],"3");press(win,"run");record("RC3_MACRO_RUNMULTIMACRODLG",body())
+  record("RC3_MACRO_UI",[(k,label(x)) for x,k in children(win) if k in ["Button","Edit"]]);edit(fields(win)[0],"3");press(win,"run");time.sleep(.5);record("RC3_MACRO_RUNMULTIMACRODLG",body())
 @stage
 def deepChars():
  with fixture("A~Z"):
   win=panel("SEARCH_FINDCHARINRANGE")
+  press(win,"custom range (0–255):");edit(fields(win)[0],"126");edit(fields(win)[1],"126");press(win,"find");record("RC3_SEARCH_FINDCHARINRANGE",selection())
   record("RC3_RANGE_UI",[(k,label(x)) for x,k in children(win) if k in ["Button","Edit"]])
 @stage
 def deepSummary():
@@ -88,8 +90,8 @@ def digestProbe(k):
   win=panel(k)
   if k.endswith("FILE"):
    if k.startswith("TOOL_MD5"):record("RC3_HASH_FILE_UI",[(c1,label(x)) for x,c1 in children(win) if c1 in ["Button","Edit"]])
-   press(win,"choose files...","choose files","browse...","select files...","select files","choose file...")
-   sub=next(x for x in dialogs() if x!=win and title(x))
+   press(win,"choose files to generate "+k.split("_")[1].lower()+"...","choose files","browse...","select files...","select files","choose file...")
+   time.sleep(.45);sub=next(x for x in dialogs() if x!=win and fields(x))
    picker(sub,path)
   else:
    if k.startswith("TOOL_MD5"):record("RC3_HASH_UI",[(c1,label(x)) for x,c1 in children(win) if c1 in ["Button","Edit"]])

@@ -4,7 +4,6 @@ def last():return p.evaluate("bridge.at(-1)")
 def upload(s):
  p.set_input_files("#advFile",[])
  p.set_input_files("#advFile",dict(name="shortcuts.xml",mimeType="application/xml",buffer=s.encode()))
-click('dismissHint')
 ed=p.locator(".cm-content").first
 ed.fill("한글 e\u0301 😀")
 ed.focus();key("Control+a");menu("webSearch")
@@ -29,10 +28,9 @@ click("dismiss")
 menu("systemPanel");p.check("#tabBelow");p.select_option("#historyCap","10");p.fill("#wordChars","-$");click("systemSave")
 assert p.is_checked("#tabBelow") and p.input_value("#wordChars")=="-$"
 click("dismiss")
-click("help");click("matrix")
-for stage in ["P0","P1","P2"]:
- p.select_option("#matrixPhase",stage)
- assert p.locator("#matrixRows details").count()>0 and p.locator("#matrixRows summary").first.inner_text().startswith(stage)
+click("help")
+assert not p.locator('[data-op="matrix"]').count()
+click("hide")
 assert not errors,errors
 b.close();pw.stop()
 print("Composition event, external command destinations, shortcut integrity, preferences and filters OK")

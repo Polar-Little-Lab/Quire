@@ -253,7 +253,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMess
         item(tools,"함수 목록","","outline");item(tools,"확장 관리","","plugins")
         item(tools,"Mac 도구 및 실행","","external");item(f,"인쇄…","p","printText")
         let help=add("도움말")
-        item(help,"가이드 및 FAQ","","help");item(help,"연습용 파일 열기","","demo")
+        item(help,"가이드 및 FAQ","","help")
         NSApp.mainMenu=bar
     }
     @objc private func action(_ sender:NSMenuItem){

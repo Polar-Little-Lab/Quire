@@ -6,6 +6,9 @@ if ! xcrun --find swiftc >/dev/null 2>&1; then echo "Apple Command Line Tools ì„
 test -s dist/Quire.html
 app="build/Quire.app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
+mkdir -p build/Quire.iconset
+xcrun swift mac/icon.swift
+iconutil -c icns build/Quire.iconset -o "$app/Contents/Resources/Quire.icns"
 for arch in arm64 x86_64; do
   xcrun swiftc -swift-version 5 -Osize -target "${arch}-apple-macosx14.0" -framework Cocoa -framework WebKit mac/main.swift -o "build/Quire-$arch"
 done

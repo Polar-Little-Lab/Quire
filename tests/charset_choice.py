@@ -1,6 +1,5 @@
-exec(open("tests/ui.py").read().split("click('demo')")[0])
+exec(open("tests/ui.py").read().split("# START_DEMO")[0])
 def file(name,data):return dict(name=name,mimeType="text/plain",buffer=data)
-click("dismissHint")
 p.locator("#openFile").set_input_files([file("euro.txt",b"\x80"),file("invalid.txt",b"\x00"),file("good.txt",b"abc")])
 p.locator("#decodeChoice").wait_for()
 p.select_option("#decodeChoice",label="ANSI (1252)")

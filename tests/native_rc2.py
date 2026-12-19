@@ -1,7 +1,6 @@
 exec(open("tests/bridge.py").read().split('send(op="open"')[0])
 def menu(n):click('more');click('menu:'+n)
 def last():return p.evaluate("bridge.at(-1)")
-click("dismissHint")
 send(op="open",token="abc",name="x.txt",path="/tmp/x.txt",data=payload("abc"))
 menu("instanceCopy");req=last();assert req["op"]=="independent" and not req["move"]
 send(**req,ok=True);assert text()=="abc"

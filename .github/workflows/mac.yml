@@ -29,9 +29,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: Quire-preview
-          path: |
-            Quire-macOS.zip
-            dist/Quire.html
+          path: Quire-macOS.zip
           if-no-files-found: error
   notarize:
     if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
@@ -152,7 +150,7 @@ jobs:
           .venv/bin/pip install playwright
           export CHROME=$(command -v google-chrome)
           .venv/bin/python tests/audit.py reference.json
-          for suite in details locations check-search mark_fold partial_recovery native_batch rc2 native_rc2 settings_xml charset_choice parity_edges; do
+          for suite in details locations check-search mark_fold partial_recovery native_batch rc2 native_rc2 settings_xml charset_choice parity_edges layout_rc3; do
             .venv/bin/python "tests/$suite.py"
           done
       - if: always()
@@ -217,5 +215,5 @@ jobs:
               gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/$TAG" -f sha="$GITHUB_SHA" --silent
             fi
           fi
-          gh release create "$TAG" "$file" SHA256SUMS.txt docs/coverage.csv comparison.json language-results.json extended-comparison.json --verify-tag "${args[@]}"
+          gh release create "$TAG" "$file" SHA256SUMS.txt --verify-tag "${args[@]}"
           gh release view "$TAG" --json url,isPrerelease,assets --jq '{url,isPrerelease,assets:[.assets[].name]}'

@@ -35,7 +35,8 @@ if (
 )
   throw Error("Unexpected coverage matrix");
 const script = await bundle("src/main.js", {
-  APP_MATRIX: JSON.stringify(matrix),
+
+  APP_ICON: JSON.stringify(fs.readFileSync("mac/Quire.svg","utf8")),
   APP_VERSION: JSON.stringify(
     JSON.parse(fs.readFileSync("package.json")).version,
   ),

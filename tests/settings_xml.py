@@ -1,9 +1,8 @@
-exec(open("tests/ui.py").read().split("click('demo')")[0])
+exec(open("tests/ui.py").read().split("# START_DEMO")[0])
 def menu(n):click("more");click("menu:"+n)
 def upload(id,data):
  p.set_input_files("#"+id,dict(name="settings.xml",mimeType="application/xml",buffer=data.encode()))
  p.wait_for_timeout(220)
-click("dismissHint")
 menu("language");click("userLang")
 xml="""<NotepadPlus><UserLang name="Grove" ext="gv"><Settings><Global caseIgnored="yes"/></Settings><KeywordLists>
 <Keywords name="Keywords1">BEGIN END</Keywords><Keywords name="Comments">00// 01 02 03 04</Keywords>

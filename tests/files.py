@@ -1,4 +1,4 @@
-exec(open("tests/ui.py").read().split("click('demo')")[0])
+exec(open("tests/ui.py").read().split("# START_DEMO")[0])
 import tempfile
 p.set_default_timeout(5000)
 def more(cmd):click('more');click('menu:'+cmd)

@@ -1,7 +1,6 @@
-exec(open('tests/ui.py').read().split("click('demo')")[0])
+exec(open('tests/ui.py').read().split("# START_DEMO")[0])
 def menu(n):click('more');click('menu:'+n)
 ed=p.locator('.cm-content').first
-click('dismissHint')
 ed.fill("cat cat cats cat")
 ed.focus();key('Control+Home')
 for _ in range(7):key("Shift+ArrowRight")

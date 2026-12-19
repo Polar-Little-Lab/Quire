@@ -1,4 +1,4 @@
-exec(open('tests/ui.py').read().split("click('demo')")[0])
+exec(open('tests/ui.py').read().split("# START_DEMO")[0])
 p.evaluate("""async()=>new Promise((resolve,reject)=>{
  const req=indexedDB.open("quire04:"+location.pathname,1)
  req.onsuccess=()=>{
