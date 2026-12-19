@@ -495,7 +495,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMess
                 if p["cut"] as? Bool == true {send(["op":"clip","id":p["id"] ?? 0,"mode":"cut"])}
             case "saveConfig":
                 guard let raw=p["json"] as? String else {return}
-                let panel=NSSavePanel();panel.nameFieldStringValue="Quire-settings.json"
+                let panel=NSSavePanel();panel.nameFieldStringValue=(p["language"] as? Bool == true) ? "UserLang.xml" : "Quire-settings.json"
                 if panel.runModal() == .OK,let target=panel.url {try Data(raw.utf8).write(to:target,options:.atomic)}
             case "udlFolder":
                 let dir=try FileManager.default.url(for:.applicationSupportDirectory,in:.userDomainMask,appropriateFor:nil,create:true).appendingPathComponent("Quire/Languages")

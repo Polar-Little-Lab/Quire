@@ -381,6 +381,16 @@ def monitor():
   record("VIEW_MONITORING",body())
 @stage
 def bidi():
+ # DirectWrite in NPP disables RTL. Set GDI for this isolated fixture only.
+ config=Path("npp/config.xml")
+ previous=config.read_bytes() if config.exists() else None
+ try:
+  config.write_text('<NotepadPlus><GUIConfigs><GUIConfig name="MISC" writeTechnologyEngine="0"/></GUIConfigs></NotepadPlus>')
+  bidi_fixture()
+ finally:
+  if previous is None:config.unlink(missing_ok=True)
+  else:config.write_bytes(previous)
+def bidi_fixture():
  with fixture("abc"):
   user.GetWindowLongW.argtypes=[w.HWND,c.c_int]
   for op in ["EDIT_RTL","EDIT_LTR"]:
@@ -436,9 +446,11 @@ def saveVariants():
    name=c.create_unicode_buffer(str(out))
    send(field,12,0,c.addressof(name))
    if value(field)!=str(out):raise ValueError("unexpected dialog")
-   user.PostMessageW(d,273,1,0)
+   button=next(x for x,k in children(d) if k=="Button" and user.GetDlgCtrlID(x)==1)
+   user.PostMessageW(button,245,0,0)
    for _ in range(30):
     time.sleep(.1)
     if out.exists():break
-   record(op,[out.read_text(),path.read_text(),out.name in title(h)])
+   if out.exists():record(op,[out.read_text(),path.read_text(),out.name in title(h)])
+   else:print("PROBE_ERROR",op,[title(x) for x in dialogs()],flush=True)
 

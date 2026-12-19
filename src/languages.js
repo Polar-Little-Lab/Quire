@@ -1,5 +1,5 @@
 import { specs, modeFor } from "./modes.js";
-import { StreamLanguage } from "@codemirror/language";
+import { StreamLanguage, foldService } from "@codemirror/language";
 import { cpp } from "@codemirror/lang-cpp";
 import { go } from "@codemirror/lang-go";
 import { rust } from "@codemirror/lang-rust";
@@ -143,8 +143,22 @@ for (const [name, ext] of Object.entries({
 })) {
   for (const x of ext.split(" ")) extensions.set(x, name);
 }
-export function customLanguage({ words, comment }) {
-  const keywords = new Set(words.split(/[\s,]+/));
+export function customLanguage({
+  words,
+  comment,
+  operators = "",
+  open,
+  close,
+  foldOpen,
+  foldClose,
+  insensitive,
+}) {
+  const norm = (w) => (insensitive ? w.toLowerCase() : w);
+  const ops = operators
+    .split(/\s+/)
+    .filter(Boolean)
+    .sort((a, b) => b.length - a.length);
+  const keywords = new Set(words.split(/[\s,]+/).map(norm));
   const mode = StreamLanguage.define({
     token(s) {
       if (s.eatSpace()) return null;
@@ -152,15 +166,40 @@ export function customLanguage({ words, comment }) {
         s.skipToEnd();
         return "comment";
       }
+      if (open && close && s.match(open)) {
+        while (!s.eol() && !s.match(close)) {
+          if (s.next() === "\\\\") s.next();
+        }
+        return "string";
+      }
+      if (ops.some((op) => s.match(op))) return "operator";
       if (s.match(/^(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')/)) return "string";
       if (s.match(/^\d+(?:\.\d+)?/)) return "number";
       const word = s.match(/^[\p{L}_$][\p{L}\p{N}_$]*/u);
-      if (word) return keywords.has(word[0]) ? "keyword" : null;
+      if (word) return keywords.has(norm(word[0])) ? "keyword" : null;
       s.next();
       return null;
     },
   });
-  return () => mode;
+  if (!foldOpen || !foldClose) return () => mode;
+  const starts = new Set(norm(foldOpen).split(/\s+/)),
+    ends = new Set(norm(foldClose).split(/\s+/));
+  const token = (line) => norm(line.text.trimStart().split(/\s+/, 1)[0]);
+  return () => [
+    mode,
+    foldService.of((state, from, to) => {
+      const first = state.doc.lineAt(from);
+      if (!starts.has(token(first))) return null;
+      let depth = 1;
+      for (let n = first.number + 1; n <= state.doc.lines; n++) {
+        const word = token(state.doc.line(n));
+        if (starts.has(word)) depth++;
+        else if (ends.has(word) && !--depth)
+          return { from: to, to: state.doc.line(n).to };
+      }
+      return null;
+    }),
+  ];
 }
 export function outline(doc) {
   const results = [];

@@ -1,0 +1,156 @@
+// Read a data-only subset of Notepad++ XML. Never execute macros or shell commands from imports.
+export function parseSettings(source) {
+  if (source.length > 1048576 || /<!DOCTYPE|<!ENTITY/i.test(source))
+    throw Error("외부 정의 또는 너무 큰 파일입니다.");
+  const xml = new DOMParser().parseFromString(source, "application/xml");
+  if (
+    xml.querySelector("parsererror") ||
+    xml.documentElement.tagName !== "NotepadPlus"
+  )
+    throw Error("Notepad++ XML 형식을 확인하세요.");
+  return xml;
+}
+export function readLanguage(xml) {
+  const users = xml.querySelectorAll("UserLang");
+  if (users.length !== 1)
+    throw Error("한 파일에 사용자 언어를 하나만 넣어 주세요.");
+  const el = users[0],
+    lists = new Map(
+      [...el.querySelectorAll("Keywords")].map((n) => [
+        n.getAttribute("name"),
+        n.textContent.trim(),
+      ]),
+    );
+  const group = (k) => lists.get(k) || "";
+  const part = (s, i) =>
+    s.match(
+      new RegExp("(?:^|\\s)" + String(i).padStart(2, "0") + "([^\\s]*)"),
+    )?.[1] || "";
+  const delimiters = group("Delimiters");
+  const pairs = Array.from({ length: 8 }, (_, i) => [
+    part(delimiters, i * 3),
+    part(delimiters, i * 3 + 2),
+  ]).filter(([a, b]) => a && b);
+  const warnings = [];
+  if (part(group("Comments"), 3)) warnings.push("블록 주석");
+  if (pairs.length > 1) warnings.push("두 번째 이후 문자열 경계");
+  if (
+    [...lists].some(
+      ([k, v]) =>
+        v && /^(Folders in comment|Folders in code2|Numbers,)/.test(k),
+    )
+  )
+    warnings.push("추가 접기·숫자 규칙");
+  if (el.querySelector("Styles")) warnings.push("개별 스타일");
+  return {
+    warnings,
+    item: {
+      name: el.getAttribute("name") || "",
+      ext: el.getAttribute("ext") || "",
+      words: [...lists]
+        .filter(([key]) => /^Keywords[1-8]$/.test(key))
+        .map(([, v]) => v)
+        .join(" ")
+        .trim(),
+      comment: part(group("Comments"), 0),
+      operators: [group("Operators1"), group("Operators2")].join(" ").trim(),
+      open: pairs[0]?.[0] || "",
+      close: pairs[0]?.[1] || "",
+      foldOpen: group("Folders in code1, open"),
+      foldClose: group("Folders in code1, close"),
+      insensitive:
+        el.querySelector("Global")?.getAttribute("caseIgnored") === "yes",
+    },
+  };
+}
+export function writeLanguage(item) {
+  const doc = document.implementation.createDocument(null, "NotepadPlus");
+  function child(parent, tag, attrs = {}, text = "") {
+    const el = doc.createElement(tag);
+    for (const [key, value] of Object.entries(attrs))
+      el.setAttribute(key, value || "");
+    el.textContent = text;
+    parent.appendChild(el);
+    return el;
+  }
+  const u = child(doc.documentElement, "UserLang", {
+    name: item.name,
+    ext: item.ext,
+    udlVersion: "2.1",
+  });
+  child(child(u, "Settings"), "Global", {
+    caseIgnored: item.insensitive ? "yes" : "no",
+  });
+  const lists = child(u, "KeywordLists");
+  for (const [name, text] of Object.entries({
+    Comments: "00" + (item.comment || "") + " 01 02 03 04",
+    Keywords1: item.words,
+    Operators1: item.operators,
+    "Folders in code1, open": item.foldOpen,
+    "Folders in code1, close": item.foldClose,
+    Delimiters: Array.from(
+      { length: 24 },
+      (_, i) =>
+        String(i).padStart(2, "0") +
+        (i === 0 ? item.open || "" : i === 2 ? item.close || "" : ""),
+    ).join(" "),
+  }))
+    child(lists, "Keywords", { name }, text || "");
+  return new XMLSerializer().serializeToString(doc);
+}
+export function readStyles(xml, langs, options) {
+  const tokens = structuredClone(options.tokens || {}),
+    alias = {
+      javascriptjs: "JavaScript",
+      js: "JavaScript",
+      cpp: "C++",
+      cs: "C#",
+      py: "Python",
+      ts: "TypeScript",
+    };
+  let count = 0,
+    skipped = 0;
+  const resolve = (v, fallback) => {
+    if (!v || v === "FFFFFFFF") return fallback;
+    if (!/^[\da-f]{6}$/i.test(v)) throw Error("테마 색상 코드를 확인하세요.");
+    return "#" + v;
+  };
+  const defaultStyle = xml.querySelector('WidgetStyle[name="Default Style"]');
+  const background = resolve(defaultStyle?.getAttribute("bgColor"), "#ffffff");
+  for (const lex of xml.querySelectorAll("LexerType")) {
+    const key = lex.getAttribute("name")?.toLowerCase(),
+      lang =
+        Object.keys(langs).find((l) => l.toLowerCase() === key) || alias[key];
+    if (!lang || !Object.hasOwn(langs, lang)) {
+      skipped++;
+      continue;
+    }
+    const seen = new Set();
+    for (const rule of lex.querySelectorAll("WordsStyle")) {
+      const label = rule.getAttribute("name") || "";
+      const kind = /keyword|instruction word|reserved/i.test(label)
+        ? "kw"
+        : /string|character/i.test(label)
+          ? "str"
+          : /number/i.test(label)
+            ? "num"
+            : null;
+      const fg = resolve(rule.getAttribute("fgColor")),
+        bg = resolve(rule.getAttribute("bgColor"), background);
+      if (!kind || seen.has(kind) || !fg) {
+        skipped++;
+        continue;
+      }
+      const bits = Number(rule.getAttribute("fontStyle"));
+      (tokens[lang] ??= {})[kind] = {
+        fg,
+        bg,
+        font: bits & 1 ? "굵게" : bits & 2 ? "기울임" : "기본",
+      };
+      seen.add(kind);
+      count++;
+    }
+  }
+  if (!count) throw Error("적용할 키워드·문자열·숫자 스타일이 없습니다.");
+  return { tokens, count, skipped };
+}

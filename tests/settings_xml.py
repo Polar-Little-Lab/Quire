@@ -1,0 +1,34 @@
+exec(open("tests/ui.py").read().split("click('demo')")[0])
+def menu(n):click("more");click("menu:"+n)
+def upload(id,data):
+ p.set_input_files("#"+id,dict(name="settings.xml",mimeType="application/xml",buffer=data.encode()))
+ p.wait_for_timeout(220)
+click("dismissHint")
+menu("language");click("userLang")
+xml="""<NotepadPlus><UserLang name="Grove" ext="gv"><Settings><Global caseIgnored="yes"/></Settings><KeywordLists>
+<Keywords name="Keywords1">BEGIN END</Keywords><Keywords name="Comments">00// 01 02 03 04</Keywords>
+<Keywords name="Operators1">=&gt; /</Keywords><Keywords name="Delimiters">00[ 01 02]</Keywords>
+<Keywords name="Folders in code1, open">BEGIN</Keywords><Keywords name="Folders in code1, close">END</Keywords>
+</KeywordLists></UserLang></NotepadPlus>"""
+upload("langXML",xml)
+assert p.input_value("#langName")=="Grove" and p.input_value("#langComment")=="//"
+assert p.is_checked("#langInsensitive")
+with p.expect_download() as download:click("exportLang")
+data=download.value.path().read_text()
+upload("langXML",data)
+assert p.input_value("#langoperators")=="=> /" and p.input_value("#langopen")=="["
+click("saveLang")
+p.locator(".cm-content").first.fill("begin\n[abc] => 42\nEND")
+p.wait_for_selector(".cm-foldGutter .cm-gutterElement span[title='Fold line']")
+menu("advanced")
+theme='<NotepadPlus><LexerStyles><LexerType name="grove"><WordsStyle name="KEYWORD" fgColor="ab2301" bgColor="FFFFFF" fontStyle="1"/></LexerType></LexerStyles></NotepadPlus>'
+upload("advFile",theme)
+read="JSON.parse(localStorage.getItem('quire.advanced')).tokens.Grove.kw"
+assert p.evaluate(read)["fg"]=="#ab2301"
+upload("advFile",theme.replace("ab2301","invalid"))
+assert p.evaluate(read)["fg"]=="#ab2301"
+upload("advFile","<!DOCTYPE NotepadPlus>"+theme.replace("ab2301","999999"))
+assert p.evaluate(read)["fg"]=="#ab2301"
+assert not errors,errors
+b.close();pw.stop()
+print("XML roundtrip and invalid import isolation OK")

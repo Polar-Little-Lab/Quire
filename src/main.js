@@ -1,3 +1,4 @@
+import {parseSettings,readStyles,readLanguage,writeLanguage} from "./notepadXml.js";
 import {bytePosition,columnPosition} from "./position.js";
 import {lineCommand} from "./lineCommands.js";
 import { tagPairs } from "./visual.js";
@@ -366,6 +367,7 @@ const style = (d) =>
       color: "var(--blue)",
     },
     { tag: [t.number, t.bool, t.null], ...tokenStyle(d, "num") },
+    { tag:t.operator,color:"var(--blue)" },
     { tag: t.comment, color: "var(--dim)", fontStyle: "italic" },
   ]);
 const markChange = StateEffect.define(),
@@ -2696,8 +2698,7 @@ function captureKey(id) {
     { once: true },
   );
 }
-function userLang(name) {
-  const saved = custom.find((x) => x.name === name);
+function userLang(name,saved = custom.find((x) => x.name === name),warnings=[]) {
   modal(
     "사용자 정의 언어",
     '<div class="inside">' +
@@ -2725,9 +2726,23 @@ function userLang(name) {
           esc(saved?.words || "") +
           "</textarea>",
       ) +
-      action("saveLang", "저장 및 적용") +
+      [["operators","연산자 · 공백으로 구분"],["open","문자열 시작"],["close","문자열 끝"],["foldOpen","접기 시작 단어"],["foldClose","접기 끝 단어"]].map(([k,title])=>field(title,'<input id="lang'+k+'" value="'+esc(saved?.[k]||"")+'">')).join("")+
+      check("langInsensitive","대소문자 무시",saved?.insensitive)+
+      field("Notepad++ 사용자 언어 가져오기",'<input type="file" accept=".xml" id="langXML">')+
+      note("키워드 그룹은 합쳐집니다. 한 줄 주석, 한 쌍의 문자열 경계와 행 첫 단어 기준 접기를 지원합니다.")+
+      (warnings.length?note("제외된 규칙 · "+esc(warnings.join(", "))):"")+
+      action("saveLang", "저장 및 적용") +btn("exportLang","XML 내보내기")+
       "</div>",
   );
+  $("langXML").onchange=async e=>{
+   const file=e.target.files[0];if(!file)return
+   try{
+    if(file.size>1048576)throw Error("1 MiB 이하 파일만 가능합니다.")
+    const {item,warnings}=readLanguage(parseSettings(await file.text()))
+    if(!e.target.isConnected)return
+    hide();userLang(item.name,item,warnings)
+   }catch(err){error(err)}
+  }
 }
 function filteredTools(id, title, body, tip) {
   show(
@@ -3572,7 +3587,7 @@ function advancedPanel() {
       ) +
       btn("advExport", "설정 내보내기") +
       field(
-        "설정 가져오기 또는 shortcuts.xml 검사",
+        "설정·테마 XML 가져오기 또는 shortcuts.xml 검사",
         '<input type="file" id="advFile" accept=".json,.xml">',
       ),
   );
@@ -3583,14 +3598,18 @@ function advancedPanel() {
       if (file.size > 1024 * 1024) throw Error("1 MiB 이하 파일만 가능합니다.");
       const data = await file.text();
       if (/\.xml$/i.test(file.name)) {
-        if (/<!DOCTYPE/i.test(data))
-          throw Error("DOCTYPE은 허용되지 않습니다.");
-        const xml = new DOMParser().parseFromString(data, "application/xml");
-        if (
-          xml.querySelector("parsererror") ||
-          xml.documentElement.tagName !== "NotepadPlus"
-        )
-          throw Error("shortcuts.xml 구문 오류");
+        const xml=parseSettings(data)
+        if(xml.querySelector("UserLang")){
+          const {item,warnings}=readLanguage(xml)
+          userLang(item.name,item,warnings);return
+        }
+        if(xml.querySelector("LexerType")){
+          const {tokens,count,skipped}=readStyles(xml,langs,options)
+          const next=safeOptions({...options,tokens})
+          if(confirm("언어별 서식 "+count+"개 적용 · 생략 "+skipped+"개. 키워드·문자열·숫자의 색과 굵게 또는 기울임만 적용합니다. 계속할까요?"))applyOptions(next)
+          return
+        }
+        if(!xml.querySelector("InternalCommands,Macros,UserDefinedCommands,PluginCommands,ScintillaKeys,[Key]"))throw Error("지원하지 않는 XML 문서입니다.")
         const seen = new Set();
         for (const el of xml.querySelectorAll("[Key]")) {
           const key = el.getAttribute("Key");
@@ -5680,7 +5699,7 @@ async function go(cmd) {
         break;
       }
       case "hashCopy":
-        await navigator.clipboard.writeText($("hashResult").textContent);
+        await copyText($("hashResult").textContent);
         break;
 
       case "plugins":
@@ -5843,8 +5862,11 @@ async function go(cmd) {
       case "userLang":
         userLang(current.lang);
         break;
+      case "exportLang":
       case "saveLang": {
         const item = {
+          ...Object.fromEntries(["operators","open","close","foldOpen","foldClose"].map(key=>[key,$("lang"+key).value.trim()])),
+          insensitive:$("langInsensitive").checked,
           name: $("langName").value.trim(),
           words: $("langWords").value.trim(),
           comment: $("langComment").value,
@@ -5859,6 +5881,18 @@ async function go(cmd) {
           throw Error("이름, 확장자, 키워드를 확인하세요.");
         if (item.name in langs && !custom.some((x) => x.name === item.name))
           throw Error("다른 언어 이름을 사용하세요.");
+        if(!!item.open!==!!item.close||!!item.foldOpen!==!!item.foldClose||/\s/.test(item.open+item.close)||item.operators.length>1024||item.words.length>65536||item.comment.length>8)throw Error("경계 쌍과 규칙 길이를 확인하세요.")
+        if(k==="exportLang"){
+         const json=writeLanguage(item)
+         if(native)native.postMessage({op:"saveConfig",language:true,json})
+         else{
+          const a=document.createElement("a")
+          a.href=URL.createObjectURL(new Blob([json],{type:"application/xml"}))
+          a.download=item.name+".xml";a.click();setTimeout(()=>URL.revokeObjectURL(a.href),30000)
+         }
+         break
+        }
+        if(custom.some(d=>d.name===item.name)&&!confirm(item.name+" 언어 정의를 교체할까요?"))break
         custom = custom.filter((x) => x.name !== item.name).concat(item);
         set("customLang", custom);
         registerLangs();
