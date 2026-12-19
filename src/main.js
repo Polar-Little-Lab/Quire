@@ -196,6 +196,11 @@ function set(key, value) {
     toast("설정을 이 기기에 기록할 수 없습니다.");
   }
 }
+const link = window.__quireLink,
+  appScript = document.currentScript.textContent,
+  cleanBody = document.body.innerHTML.split("<script>")[0];
+let linkedDoc,
+  syncing = false;
 const presets = ["Minimal", "Paper", "Professional"],
   defaults = (theme) => ({
     theme,
@@ -208,7 +213,7 @@ const presets = ["Minimal", "Paper", "Professional"],
     map: false,
   });
 let pref = get("prefs", { ...defaults(0), mode: "시스템" }),
-  native = window.webkit?.messageHandlers?.quire,
+  native = !link && window.webkit?.messageHandlers?.quire,
   system = matchMedia("(prefers-color-scheme:dark)");
 let docs = [],
   current,
@@ -387,8 +392,8 @@ function config(d) {
     pref.active ? [highlightActiveLine(), highlightActiveLineGutter()] : [],
     pref.wrap ? EditorView.lineWrapping : [],
     d.large ? [] : langs[d.lang](),
-    EditorState.readOnly.of(d === watching || !!d.page),
-    EditorView.editable.of(d !== watching && !d.page),
+    EditorState.readOnly.of(d === watching || (!!d.page && !d.page.edit)),
+    EditorView.editable.of(d !== watching && (!d.page || !!d.page.edit)),
     EditorView.editorAttributes.of({
       class: pref.theme === 1 && d.lang === "일반 텍스트" ? "serif" : "",
     }),
@@ -793,118 +798,113 @@ function closeFloat() {
   if (x && !x.win.closed) x.win.close();
 }
 function refreshFloat(d) {
+  if (link && linkedDoc === d && !syncing) link.write(d.state.doc.toString());
   const f = floating;
-  if (!f || f.d !== d || f.win.closed) return;
-  const text = d.state.doc.toString();
-  if (f.area.value !== text) {
-    const pos = f.area.selectionStart;
-    f.area.value = text;
-    f.area.setSelectionRange(pos, pos);
+  if (!syncing && f?.d === d && !f.win.closed)
+    f.win.receiveEdit?.(d.state.doc.toString(), d.name, d.dirty);
+}
+function syncText(d, text) {
+  if (!docs.includes(d) || d === watching) return;
+  const old = d.state.doc.toString();
+  if (old === text) return;
+  let from = 0,
+    end = old.length,
+    to = text.length;
+  while (from < end && old[from] === text[from]) from++;
+  while (end > from && to > from && old[end - 1] === text[to - 1]) {
+    end--;
+    to--;
   }
-  f.win.document.title = d.name + (d.dirty ? " •" : "") + " — Quire";
+  const changes = { from, to: end, insert: text.slice(from, to) };
+  syncing = true;
+  try {
+    const o = views.find((x) => x.d === d);
+    if (o) o.view.dispatch({ changes });
+    else {
+      d.state = d.state.update({ changes }).state;
+      d.rev++;
+      d.dirty = true;
+      tabs();
+      schedule();
+    }
+  } finally {
+    syncing = false;
+  }
 }
 function detach() {
+  if (link) return window.opener?.focus();
   if (current.page || current === watching)
-    throw Error("읽기 전용 창은 별도로 편집할 수 없습니다.");
+    throw Error("일반 문서에서 별도 창을 열 수 있습니다.");
   const d = current;
-  if (floating?.d === d && !floating.win.closed) {
-    floating.win.focus();
-    return;
-  }
+  if (floating?.d === d && !floating.win.closed) return floating.win.focus();
   closeFloat();
-  const w = window.open("", "_blank", "popup,width=820,height=620");
-  if (!w) throw Error("새 창이 차단됐습니다. 이 파일의 팝업을 허용하세요.");
+  const w = window.open("", "_blank", "popup,width=980,height=720");
+  if (!w) throw Error("팝업을 허용하세요.");
+  floating = { d, win: w };
+  w.__quireLink = {
+    name: d.name,
+    text: d.state.doc.toString(),
+    enc: d.enc,
+    eol: d.eol,
+    lang: d.lang,
+    write: (text) => {
+      if (floating?.win === w) syncText(d, text);
+    },
+    save: (as, enc, eol) => {
+      if (floating?.win !== w || !docs.includes(d)) return;
+      d.enc = enc;
+      d.eol = eol;
+      switchTo(d);
+      go(as ? "saveas" : "save");
+    },
+  };
   const t = w.document;
-  t.body.style.cssText =
-    "margin:0;display:flex;flex-direction:column;height:100vh;background:" +
-    getComputedStyle(document.body).getPropertyValue("--bg") +
-    ";color:" +
-    getComputedStyle(document.body).getPropertyValue("--text") +
-    ";font:14px system-ui";
-  const head = t.createElement("header"),
-    label = t.createElement("strong"),
-    saveBtn = t.createElement("button");
-  head.style.cssText =
-    "display:flex;align-items:center;gap:18px;padding:14px 20px;border-bottom:1px solid #9996";
-  label.textContent = d.name + "　 ·　 원본 탭과 동기화";
-  saveBtn.textContent = "저장";
-  saveBtn.style.cssText = "margin-left:auto;padding:5px 12px";
-  head.append(label, saveBtn);
-  const area = t.createElement("textarea");
-  area.spellcheck = false;
-  area.style.cssText =
-    "padding:22px;flex:1;border:0;resize:none;outline:0;background:transparent;color:inherit;font:" +
-    pref.size +
-    "px/1.7 Menlo,monospace";
-  t.body.replaceChildren(head, area);
-  floating = { d, win: w, area };
-  refreshFloat(d);
-  area.oninput = () => {
-    if (!docs.includes(d) || watching === d || floating?.d !== d) {
-      area.readOnly = true;
-      return;
-    }
-    const changes = { from: 0, to: d.state.doc.length, insert: area.value };
-    const target = views.find((o) => o.d === d);
-    if (target)
-      target.view.dispatch({
-        changes,
-        selection: { anchor: area.selectionStart },
-      });
-    else {
-      d.state = d.state.update({
-        changes,
-        selection: { anchor: area.selectionStart },
-      }).state;
-      d.dirty = true;
-      d.rev++;
-      tabs();
-    }
-    refreshFloat(d);
-  };
-  saveBtn.onclick = () => {
-    if (!docs.includes(d)) return;
-    switchTo(d);
-    go("save");
-  };
-  area.onkeydown = (e) => {
-    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "s") {
-      e.preventDefault();
-      saveBtn.click();
-    }
-  };
-  area.focus();
+  t.head.innerHTML = document.head.innerHTML;
+  t.body.innerHTML = cleanBody;
+  const script = t.createElement("script");
+  script.textContent = appScript;
+  t.body.append(script);
 }
 window.addEventListener("pagehide", closeFloat);
 function tabOptions() {
   modal(
     "탭 관리",
-    '<div class="inside choices"><input id="tabQuery" placeholder="파일 이름 검색" aria-label="파일 이름 검색">' +
-      btn("pin", current.pin ? "고정 해제" : "현재 탭 고정", "marks") +
-      btn("popout", "별도 창에서 편집", "panel") +
-      btn("closeClean", "고정되지 않은 저장된 탭 닫기", "x") +
-      "<hr>" +
-      docs
-        .map((x) =>
-          btn(
-            "jump:" + x.id,
-            esc(x.name) + (x.dirty ? " •" : ""),
-            x.pin ? "marks" : "file",
-          ),
-        )
-        .join("") +
-      "</div>",
+    `<div class="tabbox">
+  <label class="tabsearch">${icon("find")}<input type="search" id="tabQuery" placeholder="파일 이름 검색" aria-label="파일 이름 검색"></label>
+  <div class="tabactions">${btn("pin", current.pin ? "고정 해제" : "현재 탭 고정", "marks")}${btn("popout", "별도 창에서 편집", "panel")}${btn("closeClean", "고정되지 않은 다른 저장 탭 닫기", "x")}</div>
+  <div class="tabcount" aria-live="polite"></div><div class="tablist">${docs.map((x) => btn("jump:" + x.id, "<span>" + esc(x.name) + (x.dirty ? " •" : "") + "</span>" + (x === current ? "<small>현재 탭</small>" : ""), x.pin ? "marks" : "file", x === current ? "selected" : "", x.name)).join("")}</div></div>`,
   );
-  $("tabQuery").oninput = (e) =>
-    $("modal")
-      .querySelectorAll('[data-op^="jump:"]')
-      .forEach(
-        (b) =>
-          (b.hidden = !b.textContent
-            .toLowerCase()
-            .includes(e.target.value.toLowerCase())),
-      );
-  $("tabQuery").focus();
+  const q = $("tabQuery"),
+    rows = [...$("modal").querySelectorAll(".tablist button")];
+  let filtered = rows;
+  (q.oninput = () => {
+    filtered = rows.filter(
+      (b) =>
+        !(b.hidden = !b.title
+          .toLowerCase()
+          .includes(q.value.trim().toLowerCase())),
+    );
+    $("modal").querySelector(".tabcount").textContent = filtered.length
+      ? "열린 문서  ·  " + filtered.length
+      : "일치하는 문서가 없습니다";
+  })();
+  $("modal").onkeydown = (e) => {
+    if (!q.isConnected) return;
+    const i = filtered.indexOf(e.target);
+    if (e.key === "Enter" && e.target === q) {
+      e.preventDefault();
+      filtered[0]?.click();
+    }
+    if (
+      (i >= 0 || e.target === q) &&
+      ["ArrowUp", "ArrowDown"].includes(e.key)
+    ) {
+      e.preventDefault();
+      const n = i + (e.key === "ArrowDown" ? 1 : -1);
+      (filtered[n] || q).focus();
+    }
+  };
+  q.focus();
 }
 
 function paneMenu() {
@@ -1146,7 +1146,7 @@ const check = (id, name, on) =>
 const note = (t) => '<p class="note">' + t + "</p>";
 const action = (id, text) => btn(id, text, "", "primary");
 function change(changes) {
-  if (current.page) throw Error("읽기 전용입니다.");
+  if (current.page && !current.page.edit) throw Error("읽기 전용입니다.");
   if (current === watching) throw Error("먼저 모니터링을 중지하세요.");
   const mapped = current.state.changes(changes);
   const head = mapped.mapPos(current.state.selection.main.head, 1);
@@ -1643,7 +1643,9 @@ function un64(s) {
 }
 const saves = new Map();
 function save(as = false) {
-  if (current.page) throw Error("일부만 읽은 문서는 저장할 수 없습니다.");
+  if (link && current === linkedDoc)
+    return link.save(as, current.enc, current.eol);
+  if (current.page) return savePages(current);
   if (watching === current) throw Error("추적을 중지한 뒤 저장하세요.");
   let d = current,
     name = d.name;
@@ -1654,6 +1656,7 @@ function save(as = false) {
     saves.set(id, { d, bytes, rev: d.rev });
     native.postMessage({
       op: "save",
+      backup: get("backup", "버전별 보관"),
       id,
       name,
       data: b64(bytes),
@@ -1736,6 +1739,14 @@ window.quireReceive = (p) => {
         addFile({ name: p.name, bytes, token: p.token, ...decode(bytes) }),
       );
     }
+    if (p.op === "largeSaved") {
+      const a = saves.get(p.id);
+      saves.delete(p.id);
+      if (a && a.d.rev === a.rev) a.d.dirty = false;
+      tabs();
+      toast("전체 사본을 저장했습니다.");
+      return;
+    }
     if (p.op === "saved") {
       const a = saves.get(p.id);
       if (a) {
@@ -1762,7 +1773,7 @@ window.quireReceive = (p) => {
 };
 window.hasEdits = () => docs.some((d) => d.dirty);
 window.addEventListener("beforeunload", (e) => {
-  if (!native && window.hasEdits()) {
+  if (!native && docs.some((x) => x.dirty && x !== linkedDoc)) {
     e.preventDefault();
     e.returnValue = "";
   }
@@ -2196,6 +2207,7 @@ async function go(cmd) {
       d = docs.find((d) => d.id === +arg);
     if (
       current.page &&
+      (!current.page.edit || ["tailmenu", "format", "setformat"].includes(k)) &&
       [
         "format",
         "setformat",
@@ -2291,7 +2303,14 @@ async function go(cmd) {
         await checkpoint();
         recovery();
         break;
+      case "encrypt":
+        await protectSession();
+        break;
       case "auto":
+        if (!auto && (await readStore("now"))?.sealed)
+          throw Error(
+            "잠긴 복구본이 있습니다. 앱을 다시 열고 암호를 입력하세요.",
+          );
         if (
           auto &&
           !confirm(
@@ -2308,13 +2327,14 @@ async function go(cmd) {
           previous = null;
           await persistChain;
           await writeStore(null);
+          vault = null;
           localStorage.removeItem(storeKey + "emergency");
         } else await checkpoint();
         recovery();
         status();
         break;
       case "prevSnapshot": {
-        previous = (await readStore("before")) || previous;
+        previous = (await unseal(await readStore("before"), vault)) || previous;
         if (!previous?.docs?.length) throw Error("이전 보관본이 없습니다.");
         modal(
           "이전 보관본 · " +
@@ -2340,6 +2360,22 @@ async function go(cmd) {
       case "importSession":
         $("sessionFile").click();
         break;
+      case "editPage": {
+        const p = current.page;
+        if (p.original.eol === "혼합")
+          throw Error("개행이 섞인 구간은 편집할 수 없습니다.");
+        stopStream();
+        closeDrawer();
+        current.request = (current.request || 0) + 1;
+        p.edit = true;
+        init(current, p.original.text);
+        mount();
+        v().focus();
+        toast(
+          "수정한 구간은 자동 복구되지 않습니다. 전체 사본으로 저장하세요.",
+        );
+        break;
+      }
       case "prevPage":
       case "nextPage":
       case "lastPage":
@@ -2950,7 +2986,7 @@ function welcome() {
   }
 }
 const storeKey = "quire04:" + location.pathname;
-let auto = get("auto04", true),
+let auto = !link && get("auto04", true),
   sessionReady = false,
   delay,
   deadline,
@@ -2961,6 +2997,129 @@ let auto = get("auto04", true),
   storeError = "",
   persistChain = Promise.resolve(),
   emergencyPending = false;
+let vault = null,
+  locking = false;
+async function deriveVault(password, salt) {
+  const api = crypto.subtle;
+  if (!api) throw Error("이 환경에서는 암호화를 지원하지 않습니다.");
+  const material = await api.importKey(
+    "raw",
+    new TextEncoder().encode(password),
+    "PBKDF2",
+    false,
+    ["deriveKey"],
+  );
+  const key = await api.deriveKey(
+    { name: "PBKDF2", salt: un64(salt), iterations: 600000, hash: "SHA-256" },
+    material,
+    { name: "AES-GCM", length: 256 },
+    false,
+    ["encrypt", "decrypt"],
+  );
+  return { key, salt };
+}
+async function seal(snap, keyring) {
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const bytes = await crypto.subtle.encrypt(
+    { name: "AES-GCM", iv },
+    keyring.key,
+    new TextEncoder().encode(JSON.stringify(snap)),
+  );
+  return {
+    sealed: 1,
+    salt: keyring.salt,
+    iv: b64(iv),
+    data: b64(new Uint8Array(bytes)),
+  };
+}
+async function unseal(record, keyring) {
+  if (!record?.sealed) return record;
+  const raw = await crypto.subtle.decrypt(
+    { name: "AES-GCM", iv: un64(record.iv) },
+    keyring.key,
+    un64(record.data),
+  );
+  return JSON.parse(new TextDecoder().decode(raw));
+}
+function passwordDialog(record) {
+  return new Promise((resolve) => {
+    const setup = !record;
+    modal(
+      setup ? "복구본 암호화" : "복구본 잠금 해제",
+      '<form id="unlockForm" class="inside">' +
+        note(
+          setup
+            ? "12자 이상 입력하세요. 암호를 잊으면 복구할 수 없습니다. 현재 세션으로 기존 복구 기록을 교체합니다. 내보낸 파일과 Mac 백업은 평문입니다."
+            : "암호를 입력해 마지막 세션을 여세요. 닫으면 자동 보관 없이 시작합니다.",
+        ) +
+        field(
+          "암호",
+          '<input type="password" autocomplete="off" id="secret" required>',
+        ) +
+        (setup
+          ? field(
+              "암호 확인",
+              '<input type="password" autocomplete="off" id="repeat" required>',
+            )
+          : "") +
+        '<p role="alert" id="unlockError"></p><button type="submit" class="primary">' +
+        (setup ? "암호화 시작" : "열기") +
+        "</button></form>",
+    );
+    const form = $("unlockForm");
+    $("modal").addEventListener("close", () => resolve(null), { once: true });
+    form.onsubmit = async (e) => {
+      e.preventDefault();
+      const pass = $("secret").value;
+      if (setup && (pass.length < 12 || pass !== $("repeat").value)) {
+        $("unlockError").textContent =
+          "12자 이상으로 두 칸을 동일하게 입력하세요.";
+        return;
+      }
+      const button = form.querySelector("button");
+      button.disabled = true;
+      try {
+        const candidate = await deriveVault(
+          pass,
+          record?.salt || b64(crypto.getRandomValues(new Uint8Array(16))),
+        );
+        if (record) await unseal(record, candidate);
+        if (form.isConnected) {
+          resolve(candidate);
+          hide();
+        }
+      } catch {
+        if (form.isConnected)
+          $("unlockError").textContent =
+            "암호 또는 암호화 지원 여부를 확인하세요.";
+      } finally {
+        button.disabled = false;
+      }
+    };
+    $("secret").focus();
+  });
+}
+async function protectSession() {
+  if (!auto || link || vault || locking) return;
+  const keyring = await passwordDialog(null);
+  if (!keyring) return;
+  locking = true;
+  try {
+    await persistChain;
+    const wrapped = await seal(capture(), keyring);
+    await writeStore(wrapped, true);
+    vault = keyring;
+    previous = null;
+    for (const k of ["before", "emergency", ...(db ? ["now"] : [])])
+      localStorage.removeItem(storeKey + k);
+    toast("복구본을 암호화했습니다.");
+  } finally {
+    locking = false;
+    schedule();
+    recovery();
+  }
+}
+
 function connect() {
   return new Promise((resolve, reject) => {
     const req = indexedDB.open(storeKey, 1);
@@ -2980,12 +3139,12 @@ function readStore(k) {
     req.onerror = () => reject(req.error);
   });
 }
-function writeStore(value) {
+function writeStore(value, replace = false) {
   if (!db) {
     if (value) {
       const old = localStorage.getItem(storeKey + "now");
       localStorage.setItem(storeKey + "now", JSON.stringify(value));
-      if (old)
+      if (old && !replace)
         try {
           localStorage.setItem(storeKey + "before", old);
         } catch {}
@@ -3004,7 +3163,8 @@ function writeStore(value) {
     }
     const req = s.get("now");
     req.onsuccess = () => {
-      if (req.result) s.put(req.result, "before");
+      if (replace) s.delete("before");
+      else if (req.result) s.put(req.result, "before");
       s.put(value, "now");
     };
   });
@@ -3069,7 +3229,7 @@ function checkpoint() {
   clearTimeout(delay);
   clearTimeout(deadline);
   deadline = null;
-  if (!sessionReady || !auto) return Promise.resolve(false);
+  if (locking || !sessionReady || !auto) return Promise.resolve(false);
   let snap;
   try {
     snap = capture();
@@ -3082,7 +3242,7 @@ function checkpoint() {
   persistChain = persistChain.then(async () => {
     if (!auto) return false;
     try {
-      await writeStore(snap);
+      await writeStore(vault ? await seal(snap, vault) : snap);
       storedAt = snap.time;
       storeError = "";
       const rescue = localStorage.getItem(storeKey + "emergency");
@@ -3099,9 +3259,11 @@ function checkpoint() {
   return persistChain;
 }
 window.quireFlush = async () =>
-  auto ? await checkpoint() : !window.hasEdits();
+  auto
+    ? (await checkpoint()) && !docs.some((d) => d.dirty && d.page)
+    : !window.hasEdits();
 function rescue() {
-  if (!auto || !sessionReady || !emergencyPending) return;
+  if (vault || locking || !auto || !sessionReady || !emergencyPending) return;
   try {
     if (docs.reduce((n, d) => n + d.state.doc.length, 0) < 1500000)
       localStorage.setItem(storeKey + "emergency", JSON.stringify(capture()));
@@ -3156,17 +3318,43 @@ function restore(snap) {
   }
 }
 async function start() {
+  if (link) {
+    linkedDoc = current = make(link.name, link.text, {
+      lang: link.lang,
+      enc: link.enc,
+      eol: link.eol,
+    });
+    root = leaf(current);
+    window.receiveEdit = (text, name, dirty) => {
+      syncText(linkedDoc, text);
+      linkedDoc.name = name;
+      linkedDoc.dirty = dirty;
+      tabs();
+    };
+    look();
+    v().focus();
+    return;
+  }
   try {
     db = await connect();
   } catch {}
   let restored = false;
   if (auto)
     try {
-      const last = await readStore("now"),
-        backup = await readStore("before"),
-        emergency = JSON.parse(
-          localStorage.getItem(storeKey + "emergency") || "null",
-        );
+      const saved = await readStore("now");
+      if (saved?.sealed) {
+        auto = false;
+        vault = await passwordDialog(saved);
+        if (!vault) throw Error("locked");
+        auto = true;
+      }
+      const last = await unseal(saved, vault),
+        backup = await unseal(await readStore("before"), vault).catch(
+          () => null,
+        ),
+        emergency = vault
+          ? null
+          : JSON.parse(localStorage.getItem(storeKey + "emergency") || "null");
       const list = [last, emergency, backup]
         .filter(Boolean)
         .sort((a, b) => b.time - a.time);
@@ -3189,6 +3377,7 @@ async function start() {
   for (const msg of waiting) window.quireReceive(msg);
 }
 function recovery() {
+  if (link) return toast("세션 관리는 기본 창에서 이용하세요.");
   const caption =
     storeError ||
     (!auto
@@ -3206,20 +3395,36 @@ function recovery() {
         auto ? "자동 복구 끄기 및 기록 삭제" : "자동 복구 켜기",
         "settings",
       ) +
+      (auto && !vault ? btn("encrypt", "복구본 암호화", "settings") : "") +
       note(
-        "이 기기에 본문과 파일 이름을 평문으로 보관합니다. 추적 중이거나 대용량으로 연 문서는 제외됩니다. 복원한 탭은 사본으로 저장합니다.",
+        (vault
+          ? "자동 복구본은 AES-GCM으로 암호화됩니다. "
+          : auto
+            ? "이 기기에 본문과 파일 이름을 평문으로 보관합니다. "
+            : "자동 복구가 꺼져 있습니다. ") +
+          " 추적 중이거나 대용량으로 연 문서는 제외됩니다. 복원한 탭은 사본으로 저장합니다.",
       ) +
       "<hr><h4>최근 문서 사본</h4>" +
       recent.map((r, i) => btn("recent:" + i, esc(r.name), "file")).join("") +
       btn("prevSnapshot", "직전 복구본 보기", "undo") +
       btn("exportSession", "세션 파일 내보내기", "save") +
       btn("importSession", "세션 파일 열기", "open") +
-      (native ? btn("showBackups", "Mac 저장 전 백업 열기", "open") : "") +
+      (native
+        ? "<h4>Mac 저장 전 백업</h4>" +
+          select(
+            "backupMode",
+            ["사용 안 함", "최근 1개", "버전별 보관"],
+            get("backup", "버전별 보관"),
+          ) +
+          btn("showBackups", "백업 폴더 열기", "open")
+        : "") +
       note(
         "세션 파일에도 본문이 들어갑니다. 다른 사람에게 공유하기 전에 내용을 확인하세요.",
       ),
     "세션과 분할",
   );
+  if ($("backupMode"))
+    $("backupMode").onchange = (e) => set("backup", e.target.value);
 }
 function reopen(r) {
   if (!r) return;
@@ -3419,40 +3624,118 @@ function readPart(source, offset, length) {
     });
   });
 }
-async function chunk(source, n) {
+async function readPage(source, n) {
   const at = n * PAGE,
-    length = Math.min(PAGE, source.size - at);
-  const all = await readPart(source, at, length + 4);
-  let from = 0,
-    to = length;
-  while (from < 4 && (all[from] & 192) === 128) from++;
-  while (to < all.length && (all[to] & 192) === 128) to++;
-  const s = new TextDecoder("utf-8", {
-    fatal: true,
-    ignoreBOM: at !== 0,
-  }).decode(all.subarray(from, to));
-  if (s.includes("\0")) throw Error("대용량 모드는 UTF-8 텍스트만 지원합니다.");
-  return s.replace(/\r\n?/g, "\n");
+    base = Math.max(0, at - 1),
+    end = Math.min(at + PAGE, source.size);
+  const bytes = await readPart(source, base, end - base + 4);
+  function align(i) {
+    while ((bytes[i] & 192) === 128) i++;
+    if (bytes[i - 1] === 13 && bytes[i] === 10) i++;
+    return i;
+  }
+  const start = align(at - base),
+    stop = align(end - base);
+  const data = bytes.subarray(start, stop);
+  const raw = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(
+    data,
+  );
+  if (raw.includes("\0")) throw Error("UTF-8 텍스트만 지원합니다.");
+  const bom = n === 0 && raw.startsWith("\ufeff");
+  const content = bom ? raw.slice(1) : raw;
+  const kinds = new Set(content.match(/\r\n?|\n/g) || []);
+  const eol =
+    kinds.size > 1
+      ? "혼합"
+      : kinds.has("\r\n")
+        ? "CRLF"
+        : kinds.has("\r")
+          ? "CR"
+          : "LF";
+  return {
+    from: base + start,
+    to: base + stop,
+    bom,
+    eol,
+    text: content.replace(/\r\n?/g, "\n"),
+  };
+}
+function stash(d) {
+  const p = d.page;
+  if (!p.edit) return;
+  const text = d.state.doc.toString();
+  if (text === p.original.text) p.edits.delete(p.n);
+  else p.edits.set(p.n, { ...p.original, text });
+}
+function savePages(d) {
+  const p = d.page;
+  if (!p.edit)
+    throw Error("읽기 전용에서는 저장할 수 없습니다. 구간 편집을 선택하세요.");
+  stash(d);
+  const parts = [],
+    patches = [];
+  let offset = 0;
+  for (const x of [...p.edits.values()].sort((a, b) => a.from - b.from)) {
+    const bytes = encode(x.text, x.bom ? "UTF-8 BOM" : "UTF-8", x.eol);
+    if (p.file) parts.push(p.file.slice(offset, x.from), bytes);
+    else patches.push({ from: x.from, to: x.to, data: b64(bytes) });
+    offset = x.to;
+  }
+  const name = "edited-" + d.name;
+  if (!p.file) {
+    const id = ++taskSerial;
+    saves.set(id, { d, rev: d.rev });
+    native.postMessage({ op: "saveLarge", token: p.token, id, name, patches });
+    return;
+  }
+  parts.push(p.file.slice(offset));
+  const a = document.createElement("a"),
+    url = URL.createObjectURL(new Blob(parts));
+  a.download = name;
+  a.href = url;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 60000);
+  d.dirty = false;
+  tabs();
+  toast("전체 사본 다운로드 요청 · 원본 유지");
 }
 async function largeOpen(source) {
-  const text = await chunk(source, 0);
-  return make(source.name, text, {
-    page: { ...source, n: 0, count: Math.ceil(source.size / PAGE) },
+  const original = await readPage(source, 0);
+  return make(source.name, original.text, {
+    page: {
+      ...source,
+      n: 0,
+      count: Math.ceil(source.size / PAGE),
+      original,
+      edits: new Map(),
+    },
     lang: "일반 텍스트",
   });
 }
+
 function paging(d) {
   const p = d.page;
-  return `<div class="paging">${btn("prevPage", "", "up", "", "앞 페이지")}<input aria-label="페이지" type="number" min="1" max="${p.count}" value="${p.n + 1}"> / ${p.count}${btn("nextPage", "", "down", "", "뒷 페이지")}${btn("lastPage", "끝")}<span>${(p.size / 1048576).toFixed(1)} MiB · 읽기 전용</span>${btn("whole", "전체 검색", "find", "end")}</div>`;
+  return `<div class="paging">${btn("prevPage", "", "up", "", "앞 페이지")}<input aria-label="페이지" type="number" min="1" max="${p.count}" value="${p.n + 1}"> / ${p.count}${btn("nextPage", "", "down", "", "뒷 페이지")}${btn("lastPage", "끝")}<span>${(p.size / 1048576).toFixed(1)} MiB · ${p.edit ? "구간 편집 · 사본 저장" : "읽기 전용"}</span>${p.edit ? btn("save", "전체 사본 저장", "save", "end") : btn("editPage", "구간 편집") + btn("whole", "전체 검색", "find", "end")}</div>`;
 }
 async function loadPage(d, n, highlight) {
   if (!d.page || !Number.isInteger(n) || n < 0 || n >= d.page.count) return;
   let req = (d.request = (d.request || 0) + 1);
-  let text = await chunk(d.page, n);
+  const original = await readPage(d.page, n);
+  let text = original.text;
   if (req !== d.request || !docs.includes(d)) return;
-  if (highlight && highlight.end > (n + 1) * PAGE && n + 1 < d.page.count)
-    text += await chunk(d.page, n + 1);
-  if (req !== d.request) return;
+  if (
+    !d.page.edit &&
+    highlight &&
+    highlight.end > (n + 1) * PAGE &&
+    n + 1 < d.page.count
+  )
+    text += (await readPage(d.page, n + 1)).text;
+  if (req !== d.request || !docs.includes(d)) return;
+  if (d.page.edit && original.eol === "혼합")
+    throw Error("개행이 섞인 구간은 편집할 수 없습니다.");
+  stash(d);
+  d.page.original = original;
+  text = d.page.edits.get(n)?.text ?? text;
   if (current !== d) switchTo(d);
   resetSearch();
   d.page.n = n;

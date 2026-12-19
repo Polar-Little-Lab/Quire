@@ -22,13 +22,53 @@ private func backupDirectory() throws -> URL {
     try FileManager.default.createDirectory(at:dir,withIntermediateDirectories:true,attributes:[.posixPermissions:0o700])
     return dir
 }
-private func backup(_ bytes:Data) throws {
-    let dir=try backupDirectory()
-    let name=String(Int(Date().timeIntervalSince1970))+"-"+UUID().uuidString+".bak"
+private func backup(_ bytes:Data,_ url:URL,_ mode:String?,_ directory:URL? = nil) throws {
+    if mode=="사용 안 함" {return}
+    let dir=try directory ?? backupDirectory()
+    let key=SHA256.hash(data:Data(url.standardizedFileURL.path.utf8)).prefix(10).map{String(format:"%02x",$0)}.joined()
+    let name=key + (mode=="최근 1개" ? ".bak" : "-"+String(Int(Date().timeIntervalSince1970))+"-"+UUID().uuidString+".bak")
     let path=dir.appendingPathComponent(name)
     try bytes.write(to:path,options:.atomic)
     try FileManager.default.setAttributes([.posixPermissions:0o600],ofItemAtPath:path.path)
 }
+private func fingerprint(_ url: URL) throws -> String {
+    let a = try FileManager.default.attributesOfItem(atPath:url.path)
+    return [a[.systemFileNumber],a[.size],a[.modificationDate] as? Date].map{String(describing:$0)}.joined(separator:"/") + String((a[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0)
+}
+private func writeLargeCopy(_ input:URL,_ output:URL,_ expected:String,_ patches:[[String:Any]]) throws {
+    let fm=FileManager.default
+    guard try fingerprint(input)==expected,!fm.fileExists(atPath:output.path) else {throw FileIssue.changed}
+    let tmp=output.deletingLastPathComponent().appendingPathComponent(".quire-"+UUID().uuidString)
+    guard fm.createFile(atPath:tmp.path,contents:nil,attributes:[.posixPermissions:0o600]) else {throw FileIssue.unreadable}
+    defer {try? fm.removeItem(at:tmp)}
+    let src=try FileHandle(forReadingFrom:input)
+    defer {try? src.close()}
+    let dst=try FileHandle(forWritingTo:tmp)
+    defer {try? dst.close()}
+    let size=Int(try src.seekToEnd())
+    try src.seek(toOffset:0)
+    var offset=0
+    func copyUntil(_ end:Int) throws {
+        while offset<end {
+            guard let bytes=try src.read(upToCount:min(end-offset,1048576)),!bytes.isEmpty else {throw FileIssue.changed}
+            try dst.write(contentsOf:bytes)
+            offset+=bytes.count
+        }
+    }
+    for patch in patches {
+        guard let from=patch["from"] as? Int,let to=patch["to"] as? Int,offset<=from,from<=to,to<=size,
+              let raw=patch["data"] as? String,let data=Data(base64Encoded:raw) else {throw FileIssue.unreadable}
+        try copyUntil(from)
+        try dst.write(contentsOf:data)
+        try src.seek(toOffset:UInt64(to))
+        offset=to
+    }
+    try copyUntil(size)
+    try dst.synchronize()
+    guard try fingerprint(input)==expected else {throw FileIssue.changed}
+    try fm.moveItem(at:tmp,to:output)
+}
+
 private enum FileIssue: LocalizedError {
     case tooLarge, changed, unreadable
     var errorDescription: String? {
@@ -45,6 +85,24 @@ private func readDocument(_ url: URL) throws -> Data {
     guard (attr.fileSize ?? 0) <= 33554432 else { throw FileIssue.tooLarge }
     return try Data(contentsOf: url)
 }
+private func pollLog(_ url:URL,_ old:TailState) throws -> (Data,TailState)? {
+    let offset=old.size
+    let attr=try FileManager.default.attributesOfItem(atPath:url.path)
+    let inode=(attr[.systemFileNumber] as? NSNumber)?.uint64Value ?? 0
+    let size=(attr[.size] as? NSNumber)?.intValue ?? 0
+    let date=attr[.modificationDate] as? Date
+    guard inode==old.inode,size>=offset else {throw FileIssue.changed}
+    if size==offset {
+        guard date==old.date else {throw FileIssue.changed}
+        return nil
+    }
+    let f=try FileHandle(forReadingFrom:url);defer {try? f.close()}
+    try f.seek(toOffset:UInt64(offset-old.end.count))
+    guard (try f.read(upToCount:old.end.count) ?? Data())==old.end else {throw FileIssue.changed}
+    let bytes=try f.read(upToCount:min(size-offset,1048576)) ?? Data()
+    let state=TailState(inode:inode,size:offset+bytes.count,end:Data((old.end+bytes).suffix(256)),date:date)
+    return (bytes,state)
+}
 final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMessageHandler, WKUIDelegate, WKNavigationDelegate {
     private var window: NSWindow!
     private var detached: NSWindow?
@@ -55,6 +113,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMess
     private var quitting = false
     private var checking = false
     private var tailBusy = false
+    private var stamps = [String:String]()
     private var largeFiles = [String:URL]()
     private var tails = [String:TailState]()
     private var saving = false
@@ -158,8 +217,9 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMess
                 guard attrs.isRegularFile == true else {throw FileIssue.unreadable}
                 if let size=attrs.fileSize, size>33554432 {
                     let id=UUID().uuidString
+                    let stamp=try fingerprint(url)
                     DispatchQueue.main.async { [self] in
-                        largeFiles[id]=url
+                        largeFiles[id]=url;stamps[id]=stamp
                         send(["op":"large","name":url.lastPathComponent,"token":id,"size":size])
                     }
                     return
@@ -195,10 +255,10 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMess
                 guard let data=Data(base64Encoded:raw) else {throw FileIssue.unreadable}
                 if let h=handle {
                     guard let disk=try? readDocument(url),SHA256.hash(data:disk)==h.digest else {throw FileIssue.changed}
-                    try backup(disk)
+                    try backup(disk,url,p["backup"] as? String)
                     guard SHA256.hash(data:try readDocument(url))==h.digest else {throw FileIssue.changed}
                 } else if FileManager.default.fileExists(atPath:url.path) {
-                    try backup(try readDocument(url))
+                    try backup(try readDocument(url),url,p["backup"] as? String)
                 }
                 try data.write(to:url,options:.atomic)
                 let newTail=try tailState(url,data)
@@ -226,6 +286,19 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMess
                 do {try Data(text.utf8).write(to:url,options:.atomic)}
                 catch {send(["op":"export","error":error.localizedDescription])}
             }
+        case "saveLarge":
+            guard let id=p["id"] as? Int,let token=p["token"] as? String,let url=largeFiles[token],
+                  let stamp=stamps[token],let patches=p["patches"] as? [[String:Any]] else {return}
+            let panel=NSSavePanel()
+            panel.message="새 파일 이름을 선택하세요. 기존 파일은 덮어쓰지 않습니다."
+            panel.nameFieldStringValue="edited-"+url.lastPathComponent
+            guard panel.runModal() == .OK,let dest=panel.url else {send(["op":"cancel","id":id]);return}
+            io.async { [self] in
+                do {
+                    try writeLargeCopy(url,dest,stamp,patches)
+                    DispatchQueue.main.async { [self] in send(["op":"largeSaved","id":id]) }
+                } catch { DispatchQueue.main.async { [self] in send(["op":"cancel","id":id,"error":error.localizedDescription]) } }
+            }
         case "range":
             guard let token=p["token"] as? String,let url=largeFiles[token],let id=p["id"] as? Int,
                   let offset=p["offset"] as? Int,offset>=0,let length=p["length"] as? Int,(1...1048576).contains(length) else {return}
@@ -243,21 +316,10 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMess
             tailBusy=true
             io.async { [self] in
                 do {
-                    let attr=try FileManager.default.attributesOfItem(atPath:h.url.path)
-                    let inode=(attr[.systemFileNumber] as? NSNumber)?.uint64Value ?? 0
-                    let size=(attr[.size] as? NSNumber)?.intValue ?? 0
-                    let date=attr[.modificationDate] as? Date
-                    guard inode==old.inode,size>=offset else {throw FileIssue.changed}
-                    if size==offset {
-                        guard date==old.date else {throw FileIssue.changed}
+                    guard let (bytes,state)=try pollLog(h.url,old) else {
                         DispatchQueue.main.async { [self] in tailBusy=false }
                         return
                     }
-                    let f=try FileHandle(forReadingFrom:h.url);defer {try? f.close()}
-                    try f.seek(toOffset:UInt64(offset-old.end.count))
-                    guard (try f.read(upToCount:old.end.count) ?? Data())==old.end else {throw FileIssue.changed}
-                    let bytes=try f.read(upToCount:min(size-offset,1048576)) ?? Data()
-                    let state=TailState(inode:inode,size:offset+bytes.count,end:Data((old.end+bytes).suffix(256)),date:date)
                     let encoded=bytes.base64EncodedString()
                     DispatchQueue.main.async { [self] in
                         tailBusy=false;tails[token]=state

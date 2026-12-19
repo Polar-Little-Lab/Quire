@@ -41,7 +41,7 @@ LIMIT  20;""")
  click('tabOptions')
  with p.expect_popup() as pop:click('popout')
  win=pop.value
- win.locator('textarea').fill('별도 창에서 수정')
+ win.locator('.cm-content').fill('별도 창에서 수정')
  p.locator('.cm-content',has_text='별도 창에서 수정').wait_for()
  win.close()
  p.wait_for_timeout(1100)

@@ -985,3 +985,75 @@ button:disabled {
   max-height: 48vh;
   overflow: auto;
 }
+
+.tabbox {
+  padding: 16px 18px 14px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+}
+.tabsearch {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  padding: 0 12px;
+  color: var(--dim);
+}
+.tabsearch:focus-within {
+  border-color: var(--blue);
+  box-shadow: 0 0 0 2px var(--tint);
+}
+.tabsearch #tabQuery {
+  border: none;
+  box-shadow: none;
+  outline: none;
+  padding: 0;
+  height: 38px;
+  min-width: 0;
+  flex: 1;
+}
+.tabbox button {
+  width: 100%;
+  justify-content: flex-start;
+  min-height: 37px;
+  height: auto;
+  padding: 8px 11px;
+  gap: 11px;
+  text-align: left;
+  white-space: normal;
+}
+.tabbox svg {
+  flex: none;
+  width: 16px;
+  height: 16px;
+}
+.tabcount {
+  border-top: 1px solid var(--line);
+  padding: 14px 10px 0;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--dim);
+}
+.tablist {
+  max-height: 32vh;
+  overflow: auto;
+  margin-top: -6px;
+}
+.tablist span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tablist small {
+  margin-left: auto;
+  white-space: nowrap;
+}
+.tablist .selected {
+  color: var(--blue);
+  background: var(--tint);
+}
+.tablist button[hidden] {
+  display: none;
+}
