@@ -1179,3 +1179,8 @@ button:disabled {
 }
 .bottomTabs .pane .tabs {order:3;border-top:1px solid var(--line);border-bottom:none} #folderStatus{overflow-wrap:anywhere}
 .paint6 { background:rgba(242,160,60,.38); box-shadow:inset 0 -2px #cf812f; }
+.tabTone0{background-color:#ffcf3850!important}
+.tabTone1{background-color:#59b78250!important}
+.tabTone2{background-color:#4c82f850!important}
+.tabTone3{background-color:#ff992250!important}
+.tabTone4{background-color:#fa5a9450!important}

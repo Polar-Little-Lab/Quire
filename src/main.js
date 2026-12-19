@@ -1146,7 +1146,7 @@ function tabs() {
     ];
   schedule();
   const item = (d, active, side = false) =>
-    `<div draggable="true" data-doc="${d.id}" class="tab ${d.color >= 0 && d.color < 5 ? "paint" + d.color : ""} ${active ? "chosen" : ""}">${btn("tab:" + d.id, esc(d.name) + (d.lock ? " · 읽기 전용" : ""), d.pin ? "marks" : side ? "file" : "", "filename", d.name)}${d.dirty ? '<i class="dirty"></i>' : ""}${btn("close:" + d.id, "", "x", "tiny", "닫기")}</div>`;
+    `<div draggable="true" data-doc="${d.id}" class="tab ${d.color >= 0 && d.color < 5 ? "tabTone" + d.color : ""} ${active ? "chosen" : ""}">${btn("tab:" + d.id, esc(d.name) + (d.lock ? " · 읽기 전용" : ""), d.pin ? "marks" : side ? "file" : "", "filename", d.name)}${d.dirty ? '<i class="dirty"></i>' : ""}${btn("close:" + d.id, "", "x", "tiny", "닫기")}</div>`;
   views.forEach(({ d }, i) => {
     $("pane" + i).classList.toggle("focus", i === focus);
     $("tabs" + i).innerHTML =
@@ -2928,6 +2928,8 @@ const actions = {
   maskText: "선택 영역 가리기",
   insertTime: "날짜와 시간 삽입",
   workspaceTree:"파일 탐색기",
+  "direction:rtl":"오른쪽에서 왼쪽으로",
+  "direction:ltr":"왼쪽에서 오른쪽으로",
   copyNames: "모든 파일 이름 복사",
   prevBookmark: "이전 북마크",
   invertBookmarks: "북마크 반전",
@@ -3037,7 +3039,7 @@ function handleTabs(op) {
       .sort((a, b) => Number(!!byID(b).pin) - Number(!!byID(a).pin)),
     i = ids.indexOf(current.id);
   if (op.startsWith("color")) {
-    current.color = Number(op.slice(5));
+    current.color = +op.slice(5)===5 ? -1 : Number(op.slice(5));
     tabs();
     return;
   }
@@ -5512,8 +5514,8 @@ async function go(cmd) {
             .map(([id, label]) => btn("tabAction:" + id, label))
             .join("") +
             "<h4>탭 색상</h4>" +
-            [...colorNames, "해제"]
-              .map((n, i) => btn("tabAction:color" + i, n, "", "paint" + i))
+            ["노랑","초록","파랑","주황","분홍","해제"]
+              .map((n, i) => btn("tabAction:color" + i, n, "", "tabTone" + i))
               .join(""),
         );
         break;
@@ -5722,7 +5724,7 @@ async function go(cmd) {
         toolsPane();
         break;
       case "direction":
-        current.rtl = !current.rtl;
+        current.rtl = arg ? arg==="rtl" : !current.rtl;
         mount();
         break;
       case "runTool": {

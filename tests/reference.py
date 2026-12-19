@@ -357,3 +357,88 @@ def markDefault():
    for name in ["SEARCH_GONEXTMARKER_DEF","SEARCH_GOPREVMARKER_DEF","SEARCH_MARKEDTOCLIP"]:
     run(name);record(name,clipboard() if name.endswith("CLIP") else selection())
 
+
+@stage
+def tabColors():
+ with fixture("abc"):
+  for suffix in ["1","2","3","4","5","NONE"]:
+   key="VIEW_TAB_COLOUR_"+suffix
+   run(key);record(key,send(h,2024+114,0,0))
+@stage
+def tabList():
+ with fixture("one",more=[("other.txt","two")]):
+  run("WINDOW_MRU_FIRST");record("WINDOW_MRU_FIRST",body())
+  post("DROPLIST_LIST");time.sleep(.45)
+  record("DROPLIST_LIST",[title(d) for d in dialogs()])
+@stage
+def monitor():
+ with fixture("alpha"):
+  post("VIEW_MONITORING");time.sleep(.3)
+  with path.open("ab") as f:f.write(b"\nbeta")
+  for i in range(25):
+   if body()=="alpha\nbeta":break
+   time.sleep(.2)
+  record("VIEW_MONITORING",body())
+@stage
+def bidi():
+ with fixture("abc"):
+  user.GetWindowLongW.argtypes=[w.HWND,c.c_int]
+  for op in ["EDIT_RTL","EDIT_LTR"]:
+   run(op);record(op,bool(user.GetWindowLongW(editor,-20)&0x400000))
+@stage
+def matching():
+ with fixture("cat dog cat cat"):
+  post("SEARCH_FIND");time.sleep(.5)
+  d=next(d for d in dialogs() if title(d)=="Find")
+  edit=next(x for x,k in children(d) if k=="Edit")
+  for ch in "cat":send(edit,258,ord(ch))
+  button=next(x for x,k in children(d) if k=="Button" and title(x).replace("&","")=="Find All in Current Document")
+  send(button,245);time.sleep(.2)
+  run("FOCUS_ON_FOUND_RESULTS")
+  record("FOCUS_ON_FOUND_RESULTS",any(user.IsWindowVisible(x) and k=="Scintilla" and x!=editor for x,k in children(h)))
+  for name in ["SEARCH_GOTONEXTFOUND","SEARCH_GOTOPREVFOUND"]:
+   run(name);time.sleep(.1);record(name,selection())
+@stage
+def richPaste():
+ kernel=c.WinDLL("kernel32")
+ kernel.GlobalAlloc.argtypes=[w.UINT,c.c_size_t];kernel.GlobalAlloc.restype=w.HANDLE
+ kernel.GlobalLock.argtypes=[w.HANDLE];kernel.GlobalLock.restype=c.c_void_p
+ kernel.GlobalUnlock.argtypes=[w.HANDLE]
+ user.RegisterClipboardFormatW.argtypes=[w.LPCWSTR]
+ user.SetClipboardData.argtypes=[w.UINT,w.HANDLE];user.SetClipboardData.restype=w.HANDLE
+ for typ,fmt,data in [("HTML","HTML Format",b"<b>test</b>"),("RTF","Rich Text Format",br"{\rtf1 test}")]:
+  with fixture("x"):
+   code=user.RegisterClipboardFormatW(fmt)
+   if not user.OpenClipboard(h):raise ValueError("clipboard unavailable")
+   try:
+    user.EmptyClipboard()
+    mem=kernel.GlobalAlloc(0x42,len(data)+1)
+    ptr=kernel.GlobalLock(mem)
+    if not ptr:raise ValueError("clipboard fixture")
+    c.memmove(ptr,data,len(data));kernel.GlobalUnlock(mem)
+    if not user.SetClipboardData(code,mem):raise ValueError("clipboard failed")
+   finally:user.CloseClipboard()
+   sel(0,1);key="EDIT_PASTE_AS_"+typ;run(key);record(key,body())
+@stage
+def saveVariants():
+ def value(x):
+  buf=c.create_unicode_buffer(1024)
+  send(x,13,1024,c.addressof(buf))
+  return buf.value
+ for op in ["FILE_SAVEAS","FILE_SAVECOPYAS"]:
+  with fixture("abc"):
+   out=folder/(op+".txt")
+   out.unlink(missing_ok=True)
+   run(42006)
+   post(op);time.sleep(.6)
+   d=next(x for x in dialogs() if title(x) in ("Save As","Save a Copy As"))
+   field=next(x for x,k in children(d) if k=="Edit" and value(x) in ("example","example.txt"))
+   name=c.create_unicode_buffer(str(out))
+   send(field,12,0,c.addressof(name))
+   if value(field)!=str(out):raise ValueError("unexpected dialog")
+   user.PostMessageW(d,273,1,0)
+   for _ in range(30):
+    time.sleep(.1)
+    if out.exists():break
+   record(op,[out.read_text(),path.read_text(),out.name in title(h)])
+
