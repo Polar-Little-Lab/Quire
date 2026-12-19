@@ -1,4 +1,5 @@
 exec(open("tests/files.py").read().split('src="주문번호')[0])
+assert p.locator("#tools button").evaluate_all("xs=>xs.length>0 && xs.every(x=>x.querySelector('svg'))")
 click("settings");click("theme:1");click("hide")
 ed=p.locator(".cm-content").first
 ed.fill("대한사람 대한으로 길이 보전하세.\n\n대한사람 대한")

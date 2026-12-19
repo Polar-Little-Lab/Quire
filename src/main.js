@@ -1343,7 +1343,7 @@ function look() {
     btn("more", "", "more", "", "모든 명령");
   $("tools").innerHTML = [
     ["col", "열 편집"],
-    ["complete", "자동 완성", "Ctrl+Space"],
+    ["complete", "자동 완성"],
     ["outline", "함수 목록"],
     ["language", "언어 및 사용자 정의"],
     ["clips", "클립보드 기록"],
