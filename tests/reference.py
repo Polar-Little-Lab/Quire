@@ -537,3 +537,4 @@ def replayEvidence():
   send(editor,258,ord("x"));record("RECORD_CHAR",body())
   run("MACRO_STOPRECORDINGMACRO")
   run("MACRO_PLAYBACKRECORDEDMACRO");record("REPLAY_CHAR",body())
+exec(Path("tests/deep_reference.py").read_text(encoding="utf-8"))
