@@ -64,7 +64,7 @@ def record(key,result):
  print("PROBE "+key+"="+json.dumps(result,ensure_ascii=True),flush=True)
  Path("reference.json").write_text(json.dumps(results,indent=2))
 @contextlib.contextmanager
-def fixture(sample="one two one",ext="txt",more=()):
+def fixture(sample="one two one",ext="txt",more=(),settings=None):
  global h,editor,path
  path=folder/("example."+ext)
  path.write_bytes(sample.encode())
@@ -72,7 +72,8 @@ def fixture(sample="one two one",ext="txt",more=()):
  for name,data in more:
   other=folder/name;other.write_bytes(data.encode());paths.append(other)
  for i,entry in enumerate(paths):os.utime(entry,(1700000000+i*50,1700000000+i*50))
- proc=subprocess.Popen([str(Path("npp/notepad++.exe").resolve()),"-multiInst","-nosession","-noPlugin",*map(str,paths)])
+ config=[] if settings is None else ["-settingsDir="+str(settings)]
+ proc=subprocess.Popen([str(Path("npp/notepad++.exe").resolve()),"-multiInst","-nosession","-noPlugin",*config,*map(str,paths)])
  try:
   h=window(proc,paths[-1].name)
   editor=next(x for x,k in children(h) if k=="Scintilla")

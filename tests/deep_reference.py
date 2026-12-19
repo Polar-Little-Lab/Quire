@@ -71,7 +71,11 @@ def deepSession():
   record("RC3_FILE_LOADSESSION",send(h,2031,1,0))
 @stage
 def deepMacro():
- with fixture("abcdefghijkl"):
+ # Interrupted portable sessions leave incomplete preferences. Let Notepad++
+ # initialize a fresh profile, including its own default shortcut validation.
+ import tempfile
+ with tempfile.TemporaryDirectory() as config, fixture("abcdefghijkl",settings=config):
+  assert (Path(config)/"shortcuts.xml").is_file()
   sel(0,0);run("MACRO_STARTRECORDINGMACRO");run(42006);run("MACRO_STOPRECORDINGMACRO")
   win=panel("MACRO_RUNMULTIMACRODLG")
   record("RC3_MACRO_UI",[(k,label(x)) for x,k in children(win) if k in ["Button","Edit"]]);radio=next(x for x,k in children(win) if k=="Button" and label(x)=="Run")
