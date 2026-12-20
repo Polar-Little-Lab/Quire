@@ -7470,7 +7470,7 @@ function explorer() {
         if (typeof entry === "number"){
           const match=part.match(/^(.+)(\.[a-z0-9]{1,10})$/i)
           const glyph=/\.(png|jpe?g|webp|gif|bmp|avif|heic|svg)$/i.test(part)?"image":/\.(js|ts|py|css|java|xml|html|sql|swift|cpp|rs|go)$/i.test(part)?"code":/\.json$/i.test(part)?"json":"file"
-          return btn("treefile:"+entry,'<span class="treeName"><span>'+esc(match?.[1]??part)+'</span>'+(match?'<span>'+esc(match[2])+'</span>':"")+'</span>',glyph,"treefile",part)
+          return btn("treefile:"+entry,'<span class="treeName" style="--suffix:'+((match?.[2].length??0)*0.68)+'em"><span>'+esc(match?.[1]??part)+'</span>'+(match?'<span>'+esc(match[2])+'</span>':"")+'</span>',glyph,"treefile",part)
         }
         const path = base + "/" + part,
           id = esc(path);
