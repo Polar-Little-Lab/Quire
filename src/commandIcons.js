@@ -204,6 +204,7 @@ export const commandIcons = {
   "searchSite": SearchCheck,
   "nativePanel": Monitor,
   "support": Info,
+  "versions": Info,
   "results": ListFilter,
   "resultNextHit": ChevronDown,
   "resultPrevHit": ChevronUp,

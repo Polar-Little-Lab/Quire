@@ -1,3 +1,4 @@
+import {releaseStatus} from "./releases.js";
 import {installChoices} from "./choice.js";
 installChoices()
 import {installTooltips} from "./tooltips.js";
@@ -1503,6 +1504,7 @@ function modal(name, body, wide = false) {
     '<div class="dh"><h3>' +
     name +
     "</h3>" +
+    (panel.matches(".appearance")?btn("versions","","info","","Quire 정보 및 업데이트"):"") +
     btn("hide", "", "x", "", "닫기") +
     "</div>" +
     body;
@@ -1515,7 +1517,25 @@ function modal(name, body, wide = false) {
     if (panel.matches(".guide")) target.scrollIntoView({block:"nearest", inline:"nearest"});
   }
 }
+// A drag that begins inside the dialog must not dismiss it on release.
+const outsideDialog = e => {
+  const panel=$("modal");
+  if (!panel.open || e.target!==panel) return false;
+  const r=panel.getBoundingClientRect();
+  return e.clientX<r.left || e.clientX>=r.right || e.clientY<r.top || e.clientY>=r.bottom;
+};
+let backdropPointer;
+$("modal").addEventListener("pointerdown",e=>{
+  backdropPointer=e.button===0 && outsideDialog(e) ? e.pointerId : null;
+});
+$("modal").addEventListener("pointercancel",()=>{backdropPointer=null});
+$("modal").addEventListener("pointerup",e=>{
+  const close=backdropPointer===e.pointerId && outsideDialog(e);
+  backdropPointer=null;
+  if (close) hide();
+});
 function hide() {
+  pluginResult=null;
   if (merger) {
     merger.destroy();
     merger = null;
@@ -3105,13 +3125,13 @@ async function refreshCatalog() {
   }
 }
 async function installListing(entry) {
-  if (!entry.revision) return installPlugin(entry.item);
+  if (!entry.revision) return installPlugin(entry.item,"내장",entry.description);
   const {revision,item} = entry;
   toast("확장 파일 확인 중…");
   const data = await requestResource(native,"package",{id:item.id,revision});
   if(!remote.includes(entry) || !$("market")) throw Error("목록이 변경되었습니다. 다시 선택하세요.");
   const verified = await verifyPackage(entry,un64(data));
-  if(remote.includes(entry) && $("market")) installPlugin(verified);
+  if(remote.includes(entry) && $("market")) installPlugin(verified,"GitHub",entry.description);
 }
 function rollbackPlugin(i) {
   const old = installed[i], previous = validatePlugin(old.previous);
@@ -3173,7 +3193,7 @@ function pluginPane(tab = "browse", query = "") {
         return `<article><span class="extIcon">${icon(glyph)}</span><div>
           <strong>${esc(item.name)}</strong>
           <small>${esc(item.author)} · ${update ? esc(local.version) + " → " : ""}${esc(item.version)}${local?.disabled ? " · 꺼짐" : ""}</small>
-          <div>${esc(description || item.id + " · " + item.steps.length + "단계")}</div>
+          <div>${esc(description || [...new Set(item.steps.map(step=>({trim:"줄 끝 공백 제거",sort:"행 정렬",unique:"중복 행 제거",rx:"찾기 및 바꾸기"})[step.kind]))].join(" · "))}</div>
           <div class="extActions">${actions.join("")}</div></div></article>`;
       }).join("") || note(search.value.trim() ? "일치하는 확장이 없습니다." :
         tab === "updates" ? "사용 가능한 업데이트가 없습니다." : "탐색에서 확장을 설치하세요."));
@@ -3192,55 +3212,71 @@ function pluginPane(tab = "browse", query = "") {
     }
   };
 }
-function installPlugin(raw) {
-  const item = validatePlugin(raw),
-    old = installed.find((x) => x.id === item.id);
+function installPlugin(raw,source="로컬 파일",description="") {
+  const item = validatePlugin(raw), old = installed.find(x=>x.id===item.id);
   if (old && (!newer(item.version, old.version) || item.author !== old.author))
     throw Error("같은 작성자의 더 높은 버전을 선택하세요.");
-  if (
-    !confirm(
-      [
-        item.name + " · " + item.version,
-        "작성자 표기 (미검증) " + item.author,
-        "권한 · 현재 선택 또는 문서 사본 변환",
-        old ? "업데이트할까요?" : "설치할까요?",
-      ].join("\n"),
-    )
-  )
-    return;
-  installed = installed
-    .filter((x) => x.id !== item.id)
-    .concat({ ...item, disabled: old?.disabled || false, previous:old && validatePlugin(old) });
-  savePlugins();
-  pluginPane("installed");
+  if (!$("market")) return;
+  if ($("modal").open) throw Error("열린 창을 닫고 다시 선택하세요.");
+  const label=old?"업데이트":"설치";
+  modal("확장 "+label, `<section class="detailPage">
+    <div class="productLine"><span class="detailIcon">${icon("plugins")}</span>
+      <div><strong>${esc(item.name)}</strong><small>${source} · ${old ? old.version+" → " : ""}${item.version}</small></div></div>
+    ${description ? '<div>'+esc(description)+'</div>' : ""}
+    <dl class="extensionFacts">
+      <dt>작성자</dt><dd><bdi>${esc(item.author)}</bdi>${source==="내장"?"":"<small>작성자 이름은 확장에 적힌 정보이며 신원을 확인하지 않았습니다.</small>"}</dd>
+      <dt>적용 범위</dt><dd>선택한 부분만 바꿉니다. 선택한 부분이 없으면 문서 전체에 적용합니다.</dd>
+    </dl>
+    <div class="detailNote">문서는 그대로 유지됩니다. ‘설치됨’에서 변경 내용을 미리 보고 적용할 수 있어요.</div>
+    <div class="dialogActions">${btn("hide","취소")}<button type="button" id="confirmExtension" class="primary">${label}</button></div>
+  </section>`);
+  $("confirmExtension").onclick=()=>{
+    installed = installed.filter(x=>x.id!==item.id)
+      .concat({...item, disabled:old?.disabled || false, previous:old && validatePlugin(old)});
+    savePlugins();
+    hide();
+    pluginPane("installed");
+    const row=$("extList").querySelector("article:last-child");
+    row?.scrollIntoView({block:"nearest"});
+    toast(item.name+" "+label+" 완료");
+  };
+}
+function previewNotice(item,title,message) {
+  modal("변경 미리보기",`<section class="detailPage">
+    <div class="productLine"><span class="detailIcon">${icon("file")}</span>
+    <div><strong>${title}</strong><small>${esc(item.name)}</small></div></div>
+    <div>${message}</div>
+    <div class="dialogActions">${action("hide","편집기로 돌아가기")}</div></section>`);
 }
 async function previewPlugin(item) {
   if (!item || item.disabled || get("noPlugins", false))
     throw Error("비활성 확장입니다.");
-  const d = current,
-    rev = d.rev,
-    m = d.state.selection.main,
-    from = m.empty ? 0 : m.from,
-    to = m.empty ? doc().length : m.to,
-    text = d.state.sliceDoc(from, to);
+  const d=current, rev=d.rev, m=d.state.selection.main,
+    from=m.empty?0:m.from, to=m.empty?doc().length:m.to,
+    text=d.state.sliceDoc(from,to);
+  if (!text) return previewNotice(item,"문서가 비어 있어요","텍스트를 입력하거나 파일을 연 뒤 ‘변경 미리보기’를 눌러 주세요.");
   if (text.length > 2000000) throw Error("200만 자 이하로 선택하세요.");
   const { result } = await run({ text, ops: item.steps });
-  if (current !== d || d.rev !== rev) throw Error("문서가 변경되었습니다.");
-  pluginResult = { d, rev, from, to, insert: result, steps:item.steps };
-  modal(
-    esc(item.name),
-    '<div class="inside">' +
-      note(
-        "앞 2,000자 미리보기 · " + text.length + "자 → " + result.length + "자",
-      ) +
-      '<h4>변경 전</h4><pre class="output">' +
-      esc(text.slice(0, 2000)) +
-      '</pre><h4>변경 후</h4><pre class="output">' +
-      esc(result.slice(0, 2000)) +
-      "</pre>" +
-      action("commitPlugin", "탭에 반영") +
-      "</div>",
-  );
+  if ($("modal").open || drawer!=="plugins") return;
+  if (current!==d || d.rev!==rev || !m.eq(d.state.selection.main) || !installed.includes(item) || item.disabled || get("noPlugins",false))
+    throw Error("문서 또는 확장이 변경됐습니다. 다시 실행하세요.");
+  if (text===result) return previewNotice(item,"변경할 내용이 없어요","이 확장을 적용해도 내용이 같습니다. 다른 텍스트를 선택해 보세요.");
+  let offset=0;
+  while (text[offset]===result[offset]) offset++;
+  const start=Math.max(0,Math.min(offset-200,Math.max(text.length,result.length)-2000));
+  const excerpt=value=>{
+    const part=value.slice(start,start+2000);
+    if (!part) return '<span class="dim">내용 없음</span>';
+    return (start?"…":"")+esc(part)+(value.length>start+2000?"…":"");
+  };
+  const block=(label,value)=>`<section><h4>${label}<small>${value.length.toLocaleString()}자</small></h4><pre class="output">${excerpt(value)}</pre></section>`;
+  modal("변경 미리보기",`<section class="detailPage previewPage">
+    <div class="productLine"><span class="detailIcon">${icon("plugins")}</span>
+      <div><strong>${esc(item.name)}</strong><small>${esc(d.name)} · ${m.empty?"문서 전체":d.state.selection.ranges.length>1?"기본 선택 영역 한 곳":"선택한 텍스트"}</small></div></div>
+    <div class="previewPair">${block("변경 전",text)}${block("변경 후",result)}</div>
+    ${start || Math.max(text.length,result.length)>2000 ? '<small>첫 변경 위치 주변을 최대 2,000자까지 표시합니다. 적용하면 전체 대상이 바뀝니다.</small>':""}
+    <div class="dialogActions">${btn("hide","취소")}${action("commitPlugin", "변경 적용")}</div></section>`);
+  pluginResult = {d,rev,from,to,insert:result,steps:item.steps};
 }
 function toolsPane() {
   show(
@@ -3475,6 +3511,43 @@ const macOps = {
   mini: "작은 창",
   revealFile: "Finder에서 권한 확인",
 };
+function versions() {
+  const rc=APP_VERSION.includes("-rc.");
+  modal("Quire 정보 및 업데이트", `<section class="detailPage">
+    <div class="productLine"><img alt="" width="56" height="56" src="data:image/svg+xml,${encodeURIComponent(APP_ICON)}">
+      <div><strong>Quire ${APP_VERSION}</strong><small>현재 버전 · 빌드 ${APP_BUILD} · ${rc?"출시 후보":"정식 버전"}</small></div></div>
+    <div class="releaseStatus" role="status" aria-live="polite"><strong id="releaseTitle"></strong><span id="releaseInfo"></span></div>
+    <div class="dialogActions">${btn("site:updatePage","전체 릴리스")}${btn("checkReleases","다시 확인","refresh")}</div>
+  </section>`);
+  checkReleases();
+}
+async function checkReleases() {
+  const title=$("releaseTitle"),info=$("releaseInfo"),check=$("modal").querySelector('[data-op="checkReleases"]');
+  if (!title || !check || check.disabled) return;
+  check.disabled=true;
+  title.textContent="새 버전을 확인하고 있어요";
+  info.textContent=APP_VERSION.includes("-rc.")?"GitHub에서 정식 버전과 출시 후보를 확인합니다.":"GitHub에서 정식 버전만 확인합니다.";
+  try {
+    const result=releaseStatus(APP_VERSION,JSON.parse(await requestResource(native,"releases")));
+    if (!title.isConnected) return;
+    title.textContent=!result ? "설치할 수 있는 버전을 찾지 못했어요" :
+      result.order>0 ? "새 버전 "+result.version+"을 사용할 수 있어요" :
+      result.order===0 ? "최신 버전을 사용하고 있어요" : "공개된 버전보다 새 빌드입니다";
+    info.textContent=result ? "최근 공개 버전 "+result.version+" · "+new Date().toLocaleString("ko-KR")+" 확인" :
+      "전체 릴리스에서 Mac용 파일을 확인해 주세요.";
+    if (result?.order>0) {
+      const link=document.createElement("button");
+      link.className="primary";
+      link.textContent="새 버전 다운로드 페이지 열기";
+      link.onclick=()=>visit(webLinks.updatePage[1]+"/tag/v"+result.version);
+      info.append(link);
+    }
+  } catch {
+    title.textContent="업데이트를 확인하지 못했어요";
+    info.textContent=native?"인터넷 연결을 확인한 뒤 다시 시도하거나 전체 릴리스를 열어 주세요.":"Mac 기본 창에서 확인하거나 전체 릴리스를 열어 주세요.";
+  } finally {check.disabled=false}
+}
+
 const webLinks = {
   forum: [
     "문의와 문제 보고",
@@ -3485,7 +3558,7 @@ const webLinks = {
     "https://github.com/notepad-plus-plus/userDefinedLanguages",
   ],
   updatePage: [
-    "업데이트 확인",
+    "GitHub 릴리스 열기",
     "https://github.com/Polar-Little-Lab/Quire/releases",
   ],
 };
@@ -4102,7 +4175,8 @@ const moreOps = {systemPanel:"파일·검색·성능 설정",incrementalFind:"�
   webSearch: "선택 영역 웹 검색",
   searchSite: "웹 검색 사이트",
   nativePanel: "파일과 시스템",
-  support: "정보 · 진단 · 업데이트",
+  versions: "Quire 정보 및 업데이트 확인",
+  support: "도움말 및 진단",
   results: "검색 결과 목록",
   resultNextHit: "다음 검색 결과",
   resultPrevHit: "이전 검색 결과",
@@ -4578,11 +4652,17 @@ async function go(cmd) {
           await copyText(value)
         }else macAction(arg);
         break;
+      case "versions":
+        versions();
+        break;
+      case "checkReleases":
+        await checkReleases();
+        break;
       case "support":
         show(
           k,
           "Quire · " + APP_VERSION,
-          btn("help","가이드 및 FAQ","book") +
+          btn("versions","버전 및 업데이트 확인","info")+btn("help","가이드 및 FAQ","book") +
             note(
               "업데이트는 GitHub Releases에서 설치합니다. 네트워크 프록시는 시스템 설정을 사용합니다.",
             ) +

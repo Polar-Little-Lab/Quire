@@ -232,6 +232,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMess
             it.target = self; it.representedObject = op; it.keyEquivalentModifierMask = mods
         }
         let app = add("Quire")
+        item(app,"Quire 정보 및 업데이트…","","versions")
         item(app,"설정…",",","settings")
         app.addItem(withTitle:"Quire 가리기",action:#selector(NSApplication.hide(_:)),keyEquivalent:"h")
         app.addItem(withTitle:"Quire 종료",action:#selector(NSApplication.terminate(_:)),keyEquivalent:"q")
@@ -447,6 +448,9 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMess
                 }
                 let result: String
                 switch kind {
+                case "releases":
+                    let data = try await fetch("https://api.github.com/repos/Polar-Little-Lab/Quire/releases?per_page=30", limit: 2097152)
+                    result = String(decoding:data,as:UTF8.self)
                 case "catalog":
                     let response = try await fetch("https://api.github.com/repos/\(repo)/commits/catalog", limit: 524288)
                     guard let root = try JSONSerialization.jsonObject(with: response) as? [String:Any],
