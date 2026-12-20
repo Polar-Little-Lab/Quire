@@ -593,6 +593,7 @@ function savedName(d,name){
     d.lang=infer(name);
     if(d.lang==="SQL")d.sqlDialect??=get("sqlDialect","sql");
     if(views.some(o=>o.d===d))mount();
+    if(d===current&&drawer==="extras")editingTools();
   }
 }
 function init(d, text) {
@@ -751,7 +752,19 @@ function prune(n) {
   n.b = prune(n.b);
   return n.a && n.b ? n : n.a || n.b;
 }
+// Keep the active tab visible when other panels change the strip width.
+function fitTabs(strip) {
+  if(!strip.clientWidth)return;
+  const active=strip.querySelector(".chosen"),picker=strip.querySelector(".tabPicker");
+  if(!active||!picker)return;
+  picker.hidden=true;
+  picker.hidden=strip.scrollWidth<=strip.clientWidth+1;
+  const right=active.offsetLeft+active.offsetWidth-strip.clientWidth+picker.offsetWidth;
+  strip.scrollLeft=Math.max(0,Math.min(active.offsetLeft,Math.max(strip.scrollLeft,right)));
+}
+const stripObserver=new ResizeObserver(entries=>entries.forEach(({target})=>fitTabs(target)));
 function clearViews() {
+  stripObserver.disconnect();
   for (const { d, node, view } of views) {
     if (node.id === d.id && view.state.doc === d.state.doc) {
       node.top = view.scrollDOM.scrollTop;
@@ -782,6 +795,12 @@ function setZoom(t) {
 import { renderPreview } from "./preview.js";
 const supportsPreview = d => !d.page && ["Markdown","JSON"].includes(d.lang);
 const previewLimit = 200000;
+function jsonErrorMessage(e,source){
+  const match=e.message.match(/position (\d+)/i);
+  if(!match)return "JSON 문법을 확인하세요. 따옴표와 쉼표, 괄호가 올바른지 확인하세요.";
+  const before=source.slice(0,Number(match[1]));
+  return "JSON 문법을 확인하세요. "+before.split("\n").length+"행 "+(before.length-before.lastIndexOf("\n"))+"열 부근의 값을 확인하세요.";
+}
 function refreshPreview(d, i) {
   const box = $("preview"+i);
   if (!box) return;
@@ -801,7 +820,7 @@ function refreshPreview(d, i) {
     if (applyButton) applyButton.disabled = d.lock || d===watching || article.textContent === text;
   } catch (e) {
     article.replaceChildren();
-    invalid.textContent = e instanceof SyntaxError ? "JSON 문법을 확인하세요. " + e.message : e.message;
+    invalid.textContent = e instanceof SyntaxError ? jsonErrorMessage(e,d.state.doc.toString()) : e.message;
     invalid.hidden = false;
   }
 }
@@ -869,10 +888,20 @@ function mount() {
     if (!n.dir) return;
     const grip = el.children[1],
       set = (r) => {
-        n.r = r;
+        n.r = r = Math.min(88,Math.max(12,r));
+        grip.setAttribute("aria-valuenow",Math.round(r));
         el.style.setProperty("--ratio", r + "%");
         schedule();
       };
+    const horizontal=n.dir==="horizontal";
+    grip.tabIndex=0;
+    for(const [key,val] of Object.entries({role:"separator","aria-label":"분할 영역 크기 조절","aria-orientation":horizontal?"vertical":"horizontal","aria-valuemin":12,"aria-valuemax":88,"aria-valuenow":Math.round(n.r)}))grip.setAttribute(key,val);
+    grip.onkeydown=e=>{
+      const keys=horizontal?["ArrowLeft","ArrowRight"]:["ArrowUp","ArrowDown"];
+      if(!keys.includes(e.key)&&e.key!=="Home")return;
+      e.preventDefault();e.stopPropagation();
+      set(e.key==="Home"?50:n.r+(e.key===keys[0]?-5:5));
+    };
     grip.ondblclick = () => set(50);
     grip.onpointerdown = (e) => {
       const rect = el.getBoundingClientRect();
@@ -1083,8 +1112,8 @@ function splitAt(d, node, edge = "right", keep = false, origin = null) {
   focus = leaves().indexOf(keep ? node : edge === "center" ? node : next);
   current = byID(activeLeaf().id);
   resetSearch();
-  closeDrawer();
   mount();
+  switchedPanel();
   v().focus();
 }
 function mergePane(node) {
@@ -1098,6 +1127,7 @@ function mergePane(node) {
   zoomed = null;
   resetSearch();
   mount();
+  switchedPanel();
   v().focus();
 }
 function newDoc() {
@@ -1289,17 +1319,26 @@ function tabLocation(d){
   const areas=panes.flatMap((n,i)=>n.tabs.includes(d.id)?[i+1]:[]);
   return [panes.length>1?"영역 "+areas.join(", "):"",d.dirty?"수정됨":"",d===current?"현재 탭":""].filter(Boolean).join(" · ");
 }
-function tabOptions() {
+function tabOptions(anchor) {
   modal(
     "탭 관리",
     `<div class="tabbox">
-  ${searchField("tabQuery", "파일 이름 검색")}
+  ${searchField("tabQuery", "파일 이름 또는 경로 검색")}
   <div class="tabactions">${btn("pin", current.pin ? "고정 해제" : "현재 탭 고정", "marks")}${btn("popout", "동기화 창에서 편집", "panel")}${btn("closeClean", "저장된 다른 탭 닫기 · 고정 탭 제외", "x")}</div>
   <div class="tabcount" aria-live="polite"></div><div class="tabTip">탭 막대로 끌면 이동하고, 본문으로 끌면 화면이 나뉩니다.</div><div class="tablist">${orderedDocs().map(x=>{
     const path=x.path||x.file?.webkitRelativePath||"";
     return btn("jump:"+x.id,"<span>"+esc(displayName(x))+(path?"<small>"+esc(path)+"</small>":"")+"</span><small>"+esc(tabLocation(x))+"</small>",x.pin?"marks":"file",x===current?"selected":"",displayName(x));
   }).join("")}</div></div>`,
   );
+  if(anchor) {
+    const panel=$("modal"),rect=anchor.getBoundingClientRect();
+    panel.classList.add("quickTabs");
+    panel.setAttribute("aria-label","열린 탭 검색");
+    panel.style.setProperty("--picker-right",Math.max(10,Math.min(innerWidth-390,innerWidth-rect.right))+"px");
+    const above=rect.top>innerHeight/2;
+    panel.classList.toggle("above",above);
+    panel.style.setProperty("--picker-gap",(above?innerHeight-rect.top:rect.bottom)+5+"px");
+  }
   const q = $("tabQuery"),
     rows = [...$("modal").querySelectorAll(".tablist button")];
   for(const row of rows) {
@@ -1321,6 +1360,7 @@ function tabOptions() {
   $("modal").onkeydown = (e) => {
     if (!q.isConnected) return;
     const i = filtered.indexOf(e.target);
+    if(e.isComposing)return;
     if (e.key === "Enter" && e.target === q) {
       e.preventDefault();
       filtered[0]?.click();
@@ -1335,6 +1375,7 @@ function tabOptions() {
     }
   };
   q.focus();
+  if(anchor)$("modal").querySelector(".tablist .selected")?.scrollIntoView({block:"nearest"});
 }
 
 function paneMenu() {
@@ -1426,15 +1467,10 @@ function tabs() {
         .join("") +
 
       (views.length > 1 ? btn("merge", "", "x", "end", "영역 합치기") : "");
-    const a = $("tabs" + i).querySelector(".chosen");
-    if (a) {
-      const p = a.parentNode;
-      if (
-        a.offsetLeft < p.scrollLeft ||
-        a.offsetLeft + a.offsetWidth > p.scrollLeft + p.clientWidth
-      )
-        p.scrollLeft = a.offsetLeft;
-    }
+    const strip=$("tabs"+i);
+    strip.insertAdjacentHTML("beforeend",btn("tabPicker","","down","tabPicker","열린 탭 검색"));
+    fitTabs(strip);
+    stripObserver.observe(strip);
   });
   $("files").innerHTML =
     "<h5>열린 문서　" +
@@ -1452,7 +1488,9 @@ function tabs() {
 const graphemes=new Intl.Segmenter("ko",{granularity:"grapheme"});
 function charCount(doc,from,to){
   if(to-from>100000)return (to-from).toLocaleString()+" UTF-16 코드 단위";
-  const str=doc.sliceString(from,to);
+  return countGraphemes(doc.sliceString(from,to));
+}
+function countGraphemes(str){
   if(/^[\x00-\x7F\uac00-\ud7a3]*$/.test(str))return str.length;
   let count=0;
   for(const part of graphemes.segment(str))count++;
@@ -1464,6 +1502,10 @@ function selectedLabel(doc,m){
 }
 function status() {
   if($("extScope"))$("extScope").textContent="적용 대상 · "+extensionScope();
+  if($("formatScope")){
+    const selected=current.state.selection.ranges.filter(r=>!r.empty).length;
+    $("formatScope").textContent=selected?"선택한 "+selected+"곳 정렬":"문서 전체 정렬";
+  }
   if (!current) return;
   const toggle=$("previewSwitch")
   if(toggle){
@@ -1599,6 +1641,54 @@ const panelGuides = {
   moreTabs:"세션과 분할", orderTabs:"세션과 분할", sync:"세션과 분할", workspaceTree:"세션과 분할",
   report:"파일과 검색", externalChanges:"파일과 검색",
 };
+function panelGrip(id,left,label) {
+  const panel=$(id), handle=document.createElement("div");
+  const prop="--"+id+"-width";
+  const min=left?180:290;
+  handle.id=id+"Grip";
+  handle.tabIndex=0;
+  handle.className="panelGrip";
+  handle.title=label+" · 두 번 클릭 또는 Home으로 초기화";
+  handle.setAttribute("role","separator");
+  handle.setAttribute("aria-label",label);
+  handle.setAttribute("aria-orientation","vertical");
+  handle.setAttribute("aria-valuemin",min);
+  panel.insertAdjacentElement(left?"afterend":"beforebegin",handle);
+  const limit=()=>Math.min(left?440:620,Math.floor(innerWidth*(left ? .27 : .36)));
+  function width(value){
+    if(value==null)panel.style.removeProperty(prop);
+    else panel.style.setProperty(prop,Math.max(min,Math.min(limit(),Math.round(value)))+"px");
+  }
+  width(get(id+"Width",null));
+  new ResizeObserver(()=>{
+    if(!panel.offsetWidth)return;
+    handle.setAttribute("aria-valuenow",panel.offsetWidth);
+    handle.setAttribute("aria-valuemax",Math.max(min,limit()));
+  }).observe(panel);
+  function reset(){width(null);set(id+"Width",null)}
+  handle.ondblclick=reset;
+  handle.onpointerdown=e=>{
+    if(e.button!==0)return;
+    const initial=panel.offsetWidth,x=e.clientX;
+    handle.setPointerCapture(e.pointerId);
+    handle.onpointermove=m=>{
+      if(handle.hasPointerCapture(m.pointerId))width(initial+(m.clientX-x)*(left?1:-1));
+    };
+    handle.onlostpointercapture=()=>{
+      handle.onpointermove=null;
+      if(panel.offsetWidth)set(id+"Width",panel.offsetWidth);
+    };
+  };
+  handle.onkeydown=e=>{
+    if(!["ArrowLeft","ArrowRight","Home"].includes(e.key))return;
+    e.preventDefault();e.stopPropagation();
+    if(e.key==="Home")return reset();
+    width(panel.offsetWidth+((e.key==="ArrowRight")===left?16:-16));
+    set(id+"Width",panel.offsetWidth);
+  };
+}
+panelGrip("files",true,"문서 목록 너비 조절");
+panelGrip("drawer",false,"도구 패널 너비 조절");
 function show(id, name, body, help = panelGuides[id] || "") {
   if(drawer==="folder")rememberFileQuery();
   delete $("drawer").resultAction;
@@ -1626,6 +1716,7 @@ function closeDrawer() {
   $("drawer").innerHTML = "";
 }
 function modal(name, body, wide = false) {
+  $("modal").removeAttribute("aria-label");
   $("modal").className = wide ? "wide" : "";
   const panel = $("modal");
   if (name === "가이드 및 FAQ") panel.classList.add("guide");
@@ -1691,7 +1782,7 @@ const check = (id, name, on) =>
   `<label class="tick"><input type="checkbox" id="${id}" ${on ? "checked" : ""}>${name}</label>`;
 const note = (t) => '<p class="note">' + t + "</p>";
 const action = (id, text) => btn(id, text, "", "primary");
-function change(changes) {
+function change(changes,keepRanges=false) {
   if (current.lock) throw Error("읽기 전용입니다.");
   if (current.page && (!current.page.edit || current.page.busy))
     throw Error("읽기 전용입니다.");
@@ -1700,7 +1791,7 @@ function change(changes) {
   const head = mapped.mapPos(current.state.selection.main.head, 1);
   v().dispatch({
     changes: mapped,
-    selection: { anchor: head },
+    selection: keepRanges ? current.state.selection.map(mapped) : { anchor: head },
     annotations:isolateHistory.of("full"),
     userEvent: "input.quire",
   });
@@ -2416,8 +2507,9 @@ function editingTools() {
       (lang==="SQL"?field("SQL 종류",select("sqlDialect",["sql","mysql","mariadb","postgresql","plsql","transactsql","sqlite"],current.sqlDialect??defaultDialect))+
         '<div class="dialectDefault">'+btn("dialectDefault","새 SQL 문서의 기본값으로 지정")+'</div>':"")+
       (ready?"":note(lang==="일반 텍스트"?"정렬할 코드의 언어를 먼저 선택하세요.":esc(lang)+" 문서는 코드 정렬을 지원하지 않습니다."))+
+      (ready?'<small id="formatScope" aria-live="polite"></small>':"")+
       btn("formatCode","코드 정렬 · ⇧⌥F","code","primary")+
-      (ready?note("선택 영역이 없으면 문서 전체를 정렬합니다. 최대 "+(manualLimit(lang)/10000)+"만 자까지 지원합니다."):"")+
+      (ready?note("선택한 부분을 각각 정렬합니다. 선택이 없으면 문서 전체를 정렬합니다. 합계 최대 "+(manualLimit(lang)/10000)+"만 자까지 지원합니다."):"")+
     '</section>'+
     (lang==="JSON"?btn("compact","JSON 압축","json"):"")+
     (autoReady?'<details class="formatDefaults"><summary>저장 시 코드 정렬 · '+(autoForLanguage(lang)?"켜짐":"꺼짐")+'</summary>'+
@@ -2429,6 +2521,7 @@ function editingTools() {
     btn("compare","두 문서 비교","compare"),
     "도구와 FAQ");
   $("formatTools").querySelector('[data-op="formatCode"]').disabled=!ready;
+  status();
   $("documentLanguage").onchange=e=>{
     setDocumentLanguage(e.target.value);
     editingTools();
@@ -2445,55 +2538,75 @@ function editingTools() {
 
 }
 let formatterSource;
-async function formatDocument(auto=false) {
-  const d=current, lang=d.lang, rev=d.rev;
+async function formatDocument(auto=false,compact=false) {
+  const d=current, lang=compact?"JSON":d.lang, rev=d.rev;
   if(d.lock || d.page || d===watching || d===linkedDoc)throw Error("일반 편집 탭에서 정렬하세요.");
-  const selection=d.state.selection.main;
-  const {from,to}=auto || selection.empty ? {from:0,to:doc().length} : selection;
+  const original=d.state.selection, dialect=d.sqlDialect, language=d.lang;
+  const selections=original.ranges.filter(r=>!r.empty);
+  const whole=auto||!selections.length;
+  const ranges=whole?[{from:0,to:doc().length}]:selections;
   const limit=auto?200000:manualLimit(lang);
-  if(to-from>limit)throw Error("코드 정렬은 "+limit/10000+"만 자까지 지원합니다.");
-  const source=d.state.sliceDoc(from,to);
-  let insert;
-  if(lang==="JSON") insert=formatJSON(source,false);
-  else if(lang==="XML") insert=prettyXML(source);
-  else {
-    if(!codeLanguages.includes(lang)) throw Error("편집 도구에서 문서 언어를 먼저 선택하세요.");
-    formatterSource ??= await requestResource(native,"formatter");
-    const url=URL.createObjectURL(new Blob([formatterSource],{type:"text/javascript"}));
-    try {
-      insert=await new Promise((resolve,reject)=>{
-        const worker=new Worker(url);
-        const finish=(err,text)=>{
-          worker.terminate();
-          clearTimeout(timer);
-          if(err)reject(Error(err)); else resolve(text);
-        };
-        const timer=setTimeout(()=>finish("코드 정렬 시간 초과"),8000);
-        worker.onerror=()=>finish("포맷터를 실행하지 못했습니다.");
-        worker.onmessage=({data})=>finish(data.error,data.text);
-        worker.postMessage({source,lang,dialect:d.sqlDialect??get("sqlDialect","sql")});
-      });
-    } finally { URL.revokeObjectURL(url); }
-  }
-  if(d!==current || rev!==d.rev || lang!==d.lang || d.state.selection.main!==selection)
-    throw Error("편집 위치나 문서가 변경되어 정렬을 중지했습니다.");
-  if(typeof insert!=="string" || (source.trim() && !insert.trim())) throw Error("정렬 결과를 확인하세요.");
-  if(source!==insert) {
-    const point=target=>{
-      const line=d.state.doc.lineAt(target);
-      return [line.number,target-line.from];
-    };
-    const anchor=point(selection.anchor), head=point(selection.head);
-    change({from,to,insert});
-    if(auto){
-      const position=([n,col])=>{
-        const line=doc().line(Math.min(n,doc().lines));
-        return Math.min(line.from+col,line.to);
-      };
-      v().dispatch({selection:{anchor:position(anchor),head:position(head)}});
+  if(ranges.reduce((n,r)=>n+r.to-r.from,0)>limit)throw Error("코드 정렬은 합계 "+limit/10000+"만 자까지 지원합니다.");
+  const changes=[];
+  let worker,url;
+  const valid=()=>d===current&&rev===d.rev&&language===d.lang&&dialect===d.sqlDialect&&original.eq(d.state.selection);
+  try {
+    if(lang!=="JSON"&&lang!=="XML"){
+      if(!codeLanguages.includes(lang))throw Error("편집 도구에서 문서 언어를 먼저 선택하세요.");
+      formatterSource ??= await requestResource(native,"formatter");
+      url=URL.createObjectURL(new Blob([formatterSource],{type:"text/javascript"}));
+      worker=new Worker(url);
     }
-    if(lang==="JSON")recordOp({kind:"pretty"});
+    const deadline=performance.now()+8000;
+    for(const [index,{from,to}] of ranges.entries()){
+      if(!valid())throw Error("편집 위치나 문서가 변경되어 정렬을 중지했습니다.");
+      const source=d.state.sliceDoc(from,to);
+      try{
+        const remaining=deadline-performance.now();
+        if(remaining<=0)throw Error("코드 정렬 시간 초과");
+        const insert=lang==="JSON"?formatJSON(source,compact):lang==="XML"?prettyXML(source):
+          await new Promise((resolve,reject)=>{
+            const finish=(err,text)=>{
+              clearTimeout(timer);
+              if(err)reject(Error(err));else resolve(text);
+            };
+            const timer=setTimeout(()=>finish("코드 정렬 시간 초과"),remaining);
+            worker.onerror=()=>finish("포맷터를 실행하지 못했습니다.");
+            worker.onmessage=({data})=>finish(data.error,data.text);
+            worker.postMessage({source,lang,dialect:dialect??get("sqlDialect","sql")});
+          });
+        if(typeof insert!=="string"||(source.trim()&&!insert.trim()))throw Error("정렬 결과를 확인하세요.");
+        if(source!==insert)changes.push({from,to,insert});
+      }catch(e){
+        const reason=lang==="JSON"&&e instanceof SyntaxError?jsonErrorMessage(e,source):e.message;
+        if(ranges.length===1)throw Error(reason);
+        throw Error((index+1)+"번째 선택 영역에서 정렬 실패 · 아무 곳도 바꾸지 않았습니다. "+reason);
+      }
+    }
+  }finally{
+    worker?.terminate();
+    if(url)URL.revokeObjectURL(url);
   }
+  if(!valid())throw Error("편집 위치나 문서가 변경되어 정렬을 중지했습니다.");
+  if(!changes.length){
+    if(!auto)toast("이미 같은 형식입니다.");
+    return;
+  }
+  const point=target=>{
+    const line=doc().lineAt(target);
+    return [line.number,target-line.from];
+  };
+  const positions=whole?original.ranges.map(r=>[point(r.anchor),point(r.head)]):[];
+  change(changes,!whole&&original.ranges.length>1);
+  if(whole){
+    const position=([n,col])=>{
+      const line=doc().line(Math.min(n,doc().lines));
+      return Math.min(line.from+col,line.to);
+    };
+    v().dispatch({selection:EditorSelection.create(positions.map(([a,h])=>EditorSelection.range(position(a),position(h))),original.mainIndex)});
+  }
+  if(lang==="JSON")recordOp({kind:compact?"compact":"pretty"});
+  if(ranges.length>1)toast("선택한 "+ranges.length+"곳 중 "+changes.length+"곳을 변경했습니다.");
 }
 async function saveFormatted(as=false) {
   const target=current;
@@ -2761,7 +2874,9 @@ function rememberFileQuery(){
   if($("fileNeedle"))previousFiles={
     source:JSON.stringify(query),query:fileQuery(true),scope:$("scope").selectedIndex,glob:$("glob").value,
     filter:$("fileFilter").open,replace:$("fileReplace").open,
-    searched:!!$("plans").querySelector('[role="status"]'),root:folderFiles
+    searched:!!$("plans").querySelector('[role="status"]'),root:folderFiles,
+    scroll:$("drawer").scrollTop,
+    expanded:new Map([...$("plans").querySelectorAll(".fileHits")].map(row=>[row.dataset.path,row.open]))
   };
   clearFileResults();
 }
@@ -2809,6 +2924,9 @@ function folder(project=false) {
     $("fileRoot").parentElement.hidden=$("scope").selectedIndex!==1;
   }
   $("fileSearch").oninput=clearFileResults;
+  $("fileSub").onkeydown=e=>{
+    if(e.key==="Enter"&&(e.metaKey||e.ctrlKey)&&!e.isComposing){e.preventDefault();go("review")}
+  };
   $("fileSearch").onchange=e=>{
     if(e.target.type!=="checkbox"&&e.target!==$("scope"))return;
     clearFileResults();
@@ -2826,7 +2944,18 @@ function folder(project=false) {
   options();
   $("fileNeedle").focus();
   $("fileNeedle").select();
-  if(last?.searched&&values.find&&last.root===folderFiles)review(false);
+  if(last?.searched&&values.find&&last.root===folderFiles){
+    const panel=$("plans");
+    const operation=review(false),ticket=batchToken;
+    operation.then(()=>{
+      if(ticket!==batchToken||panel!==$("plans"))return;
+      for(const row of panel.querySelectorAll(".fileHits"))
+        if(last.expanded.has(row.dataset.path))row.open=last.expanded.get(row.dataset.path);
+      requestAnimationFrame(()=>{
+        if(ticket===batchToken&&panel===$("plans"))$("drawer").scrollTop=last.scroll;
+      });
+    });
+  }
 }
 function usePickedFolder(){
   if(!$("fileNeedle"))return;
@@ -2929,10 +3058,14 @@ async function scanFiles(replacing,id,pane) {
       rev,
       d: external ? null : item,
       f,
-      name: external ? item.webkitRelativePath || item.name : item.path || item.file?.webkitRelativePath || displayName(item),
+      name: external ? item.webkitRelativePath || item.path || item.name : item.path || item.file?.webkitRelativePath || displayName(item),
     });
   }
   if (id !== batchToken || pane !== $("plans") || sig !== signature()) return;
+  if(!total){
+    renderFileHits([],0,failed);
+    return;
+  }
   if(!replacing){
     renderFileHits(found,total,failed);
     const box=pane.getBoundingClientRect(),drawerBox=$("drawer").getBoundingClientRect();
@@ -2960,6 +3093,7 @@ async function scanFiles(replacing,id,pane) {
       )
       .join("") +
     (total ? '<hr><div id="batchlabel"></div>' : "");
+  if(found.length>1)pane.querySelector("small").insertAdjacentHTML("afterend",'<div class="row">'+btn("selectPlans","전체 선택")+btn("clearPlans","선택 해제")+'</div>');
   pane.onchange = countPlans;
   countPlans();
 }
@@ -2967,7 +3101,10 @@ function renderFileHits(found,total,failed) {
   const pane=$("plans");
   pane.innerHTML='<p role="status">' +(total?found.length+"개 파일에서 "+total+"건":"일치하는 내용이 없습니다.")+
     (failed?" · 제외 "+failed+"개":"")+"</p>";
-  if(!total)pane.insertAdjacentHTML("beforeend",note("검색 범위와 파일 이름 필터를 확인하세요. 대소문자 구분이나 단어 단위를 끄고 다시 검색해 보세요."));
+  if(!total){
+    pane.insertAdjacentHTML("beforeend",note("검색 범위와 파일 이름 필터를 확인하세요. 대소문자 구분이나 단어 단위를 끄고 다시 검색해 보세요.")+
+      ($("glob").value.trim()&&$("glob").value.trim()!=="*"?btn("allFileNames","파일 이름 필터 없이 검색","find"):""));
+  }
   if(found.length>1){
     pane.insertAdjacentHTML("beforeend",'<div class="row">'+btn("expandHits","모두 펼치기")+btn("collapseHits","모두 접기")+'</div>');
   }
@@ -2975,6 +3112,7 @@ function renderFileHits(found,total,failed) {
     const group=document.createElement("details");
     group.open=found.length<=10||p===found[0];
     group.className="fileHits";
+    group.dataset.path=p.name;
     group.innerHTML='<summary>'+esc(p.name)+' · '+p.changes.length+'건</summary>';
     let offset=0,line=1,index=0;
     function nextPage(){
@@ -3053,6 +3191,7 @@ function countPlans() {
       ? btn("saveWorkspace", "원본 백업 후 파일에 저장")
       : "");
   $("batchlabel").querySelector("button").disabled=!a.length;
+  if(!a.length)$("batchlabel").insertAdjacentHTML("beforeend",note("변경할 파일을 하나 이상 선택하세요."));
 }
 function applyBatch() {
   if (signature() !== planSign)
@@ -3352,6 +3491,8 @@ function captureKey(id) {
       if (!e.metaKey && !e.ctrlKey && !e.altKey)
         return error(Error("보조 키를 함께 누르세요."));
       const key = chord(e);
+      if(e.altKey&&e.shiftKey&&!e.metaKey&&!e.ctrlKey&&e.code==="KeyF")
+        return error(Error("코드 정렬 단축키와 겹칩니다."));
       if (Object.entries(shortcuts).some(([n, k]) => n !== id && k === key))
         return error(Error("이미 사용 중인 조합입니다."));
       if (/^(?:Ctrl|⌘)\+(?:C|X|V|A|S|Z|W|Q|N|O|F|P|R|T)$/.test(key))
@@ -3361,7 +3502,7 @@ function captureKey(id) {
     }
     set("keys", shortcuts);
     hide();
-    keysPanel();
+    if(drawer==="plugins")redrawMarket();else keysPanel();
   };
   dialog.addEventListener(
     "close",
@@ -3592,7 +3733,7 @@ function pluginPane(tab = installed.length ? "installed" : "browse", query = "")
             actions.push(btn("togglePlugin:" + index, local.disabled ? "켜기" : "끄기", "", local.disabled?"extPrimary":""));
           const pinned=get("favoriteExtensions",[]).includes(item.id);
           actions.push(btn("pinPlugin:"+index,"","marks",pinned?"chosen":"",pinned?"도구 막대에서 제거":"도구 막대에 고정"),
-            btn("bind:ext_"+item.id,"","keys","","단축키 지정"),btn("deletePlugin:" + index, "", "del", "", item.name+" 삭제"));
+            btn("bind:ext_"+item.id,"","keys","",shortcuts["ext_"+item.id]?"단축키 변경 · "+shortcuts["ext_"+item.id]:"단축키 지정"),btn("deletePlugin:" + index, "", "del", "", item.name+" 삭제"));
         } else if (local && !actions.length)
           actions.push(btn("managePlugins", "설치됨 · 관리"));
         if (tab === "installed" && local.previous)
@@ -3601,6 +3742,7 @@ function pluginPane(tab = installed.length ? "installed" : "browse", query = "")
           <strong>${esc(item.name)}</strong>
           <small>${esc(item.author)} · ${update ? esc(local.version) + " → " : ""}${esc(item.version)}${local?.disabled ? " · 꺼짐" : ""}</small>
           <div>${esc(description || [...new Set(item.steps.map(step=>({trim:"줄 끝 공백 제거",sort:"행 정렬",unique:"중복 행 제거",rx:"찾기 및 바꾸기"})[step.kind]))].join(" · "))}</div>
+          ${tab==="installed"&&shortcuts["ext_"+item.id]?'<kbd>'+esc(shortcuts["ext_"+item.id])+'</kbd>':""}
           <div class="extActions">${actions.join("")}</div></div></article>`;
       }).join("") || note(search.value.trim() ? "일치하는 확장이 없습니다." :
         tab === "updates" ? "사용 가능한 업데이트가 없습니다." : "탐색에서 확장을 설치하세요."));
@@ -3650,6 +3792,10 @@ function installPlugin(raw,source="로컬 파일",description="") {
     toast(item.name+" "+label+" 완료");
   };
 }
+function previewLength(value){
+  const n=value.length>100000?value.length.toLocaleString()+" UTF-16 코드 단위":countGraphemes(value);
+  return typeof n==="number"?n.toLocaleString()+"자":n;
+}
 function previewNotice(item,title,message) {
   modal("변경 미리보기",`<section class="detailPage">
     <div class="productLine"><span class="detailIcon">${icon("file")}</span>
@@ -3682,7 +3828,7 @@ function previewSpaces(item,d,rev,m,from,to,text,selection) {
       const excerpt=value.slice(start,start+2000);
       const body=$("spaceMarks").checked ? esc(excerpt).replace(/[ \t\n]/g,c=>
         '<span class="spaceMark">'+(c===" "?"·":c==="\t"?"→":"↵")+'</span>'+(c==="\n"?"\n":"")) : esc(excerpt);
-      return `<section><h4>${title}<small>${value.length.toLocaleString()}자</small></h4><pre class="output">${start?"…":""}${body||"내용 없음"}${start+2000<value.length?"…":""}</pre></section>`;
+      return `<section><h4>${title}<small>${previewLength(value)}</small></h4><pre class="output">${start?"…":""}${body||"내용 없음"}${start+2000<value.length?"…":""}</pre></section>`;
     };
     $("spaceResult").innerHTML='<div class="previewPair">'+block("변경 전",text)+block("변경 후",output)+'</div>'+
       (Math.max(text.length,output.length)>2000?'<small>최대 2,000자를 표시합니다. 변경은 대상 전체에 적용됩니다.</small>':"");
@@ -3718,14 +3864,25 @@ function previewSpaces(item,d,rev,m,from,to,text,selection) {
   panel.querySelector(".spaceOptions").onchange=refresh;
   refresh();
 }
-async function previewRanges(item,d,rev,selection,ranges){
+function previewError(e){
+  if($("preparingPreview"))hide();
+  error(e);
+}
+function preparingPreview(item){
+  modal("변경 미리보기",'<section class="detailPage"><strong>'+esc(item.name)+'</strong><div id="preparingPreview" role="status">변경 내용을 확인하고 있어요…</div><div class="dialogActions">'+btn("hide","취소")+'</div></section>');
+  return $("preparingPreview");
+}
+async function previewRanges(item,d,rev,selection,ranges,direct){
   if(ranges.length>100||ranges.reduce((n,r)=>n+r.to-r.from,0)>2000000)
     throw Error("한 번에 100곳, 합계 200만 자까지 선택하세요.");
-  const changes=[];
-  let total=0;
+  const changes=[],progress=preparingPreview(item);
+  let total=0,index=0;
   for(const {from,to} of ranges){
+    progress.textContent="선택 영역 확인 중 · "+(++index)+" / "+ranges.length;
     const {result}=await run({text:d.state.sliceDoc(from,to),ops:item.steps});
-    if(current!==d||rev!==d.rev||!selection.eq(d.state.selection)||drawer!=="plugins"||!runnable().includes(item)||$("modal").open)return;
+    if(!progress.isConnected)return;
+    if(current!==d||rev!==d.rev||!selection.eq(d.state.selection)||(!direct&&drawer!=="plugins")||!runnable().includes(item))
+      throw Error("문서 또는 선택이 바뀌었습니다. 다시 실행하세요.");
     if((total+=result.length)>2000000)throw Error("결과가 200만 자를 초과했습니다.");
     if(result!==d.state.sliceDoc(from,to))changes.push({from,to,insert:result});
   }
@@ -3734,7 +3891,7 @@ async function previewRanges(item,d,rev,selection,ranges){
     changeExamples({text:d.state.doc.toString(),changes})+'</div><div class="dialogActions">'+btn("hide","취소")+action("commitPlugin","변경 적용")+'</div></section>');
   pluginResult={d,rev,changes};
 }
-async function previewPlugin(item,scope) {
+async function previewPlugin(item,scope,direct=false) {
   if (!item || item.disabled || get("noPlugins", false))
     throw Error("확장이 꺼져 있습니다. 확장 관리에서 켜 주세요.");
   const d=current, rev=d.rev, selection=d.state.selection, ranges=selection.ranges.filter(r=>!r.empty);
@@ -3743,22 +3900,23 @@ async function previewPlugin(item,scope) {
       note(ranges.length?"선택한 영역을 각각 처리하거나 문서 전체를 처리할 수 있습니다.":"여러 커서에 선택된 글자가 없습니다. 문서 전체를 처리할지 확인하세요.")+
       '<div class="dialogActions">'+btn("hide","취소")+btn("scopeDocument","문서 전체 미리보기")+
       (ranges.length?action("scopeRanges","선택한 "+ranges.length+"곳 미리보기"):"")+'</div></section>');
-    for(const button of $("modal").querySelectorAll('[data-op^="scope"]'))button.onclick=()=>{
-      hide();
-      if(current!==d||rev!==d.rev||!selection.eq(d.state.selection))return toast("선택이 변경되었습니다. 다시 실행하세요.");
-      previewPlugin(item,button.dataset.op).catch(error);
+    for(const button of $("modal").querySelectorAll('[data-op^="scope"]'))button.onclick=e=>{
+      e.stopPropagation();
+      if(current!==d||rev!==d.rev||!selection.eq(d.state.selection))return error(Error("선택이 변경되었습니다. 다시 실행하세요."));
+      previewPlugin(item,button.dataset.op,direct).catch(previewError);
     };
     return;
   }
-  if(scope==="scopeRanges"&&ranges.length>1)return previewRanges(item,d,rev,selection,ranges);
+  if(scope==="scopeRanges"&&ranges.length>1)return previewRanges(item,d,rev,selection,ranges,direct);
   const m=scope==="scopeDocument"?EditorSelection.cursor(0):ranges[0]||selection.main,
     from=m.empty?0:m.from, to=m.empty?doc().length:m.to,
     text=d.state.sliceDoc(from,to);
   if (!text) return previewNotice(item,"문서가 비어 있어요","텍스트를 입력하거나 파일을 연 뒤 ‘실행’을 눌러 주세요.");
   if (text.length > 2000000) throw Error("200만 자 이하로 선택하세요.");
   if(isSpaceReducer(item))return previewSpaces(item,d,rev,m,from,to,text,selection);
+  const progress=preparingPreview(item);
   const { result } = await run({ text, ops: item.steps });
-  if ($("modal").open || drawer!=="plugins") return;
+  if (!progress.isConnected || (!direct&&drawer!=="plugins")) return;
   if (current!==d || d.rev!==rev || !selection.eq(d.state.selection) || !installed.includes(item) || item.disabled || get("noPlugins",false))
     throw Error("문서 또는 확장이 변경됐습니다. 다시 실행하세요.");
   if (text===result) return previewNotice(item,"변경할 내용이 없어요","이 확장을 적용해도 내용이 같습니다. 다른 텍스트를 선택해 보세요.");
@@ -3770,7 +3928,7 @@ async function previewPlugin(item,scope) {
     if (!part) return '<span class="dim">내용 없음</span>';
     return (start?"…":"")+esc(part)+(value.length>start+2000?"…":"");
   };
-  const block=(label,value)=>`<section><h4>${label}<small>${value.length.toLocaleString()}자</small></h4><pre class="output">${excerpt(value)}</pre></section>`;
+  const block=(label,value)=>`<section><h4>${label}<small>${previewLength(value)}</small></h4><pre class="output">${excerpt(value)}</pre></section>`;
   modal("변경 미리보기",`<section class="detailPage previewPage">
     <div class="productLine"><span class="detailIcon">${icon("plugins")}</span>
       <div><strong>${esc(item.name)}</strong><small>${esc(d.name)} · ${m.empty?"문서 전체":"선택한 텍스트"}</small></div></div>
@@ -4650,14 +4808,15 @@ function exportOptions() {
   setTimeout(() => URL.revokeObjectURL(a.href), 30000);
 }
 document.addEventListener("contextmenu", (e) => {
-  if (!options.menu.length || e.shiftKey || !e.target.closest(".cm-content"))
+  if ((!options.menu.length&&!runnable().length) || e.shiftKey || !e.target.closest(".cm-content"))
     return;
   e.preventDefault();
   const i = views.findIndex((x) => x.view.dom.contains(e.target));
   if (i >= 0) views[i].view.focus();
   modal(
     "편집",
-    options.menu.map((k) => btn("menu:" + k, contextOptions[k])).join("")+
+    '<div class="editContext">'+(options.menu.length?options.menu.map((k) => btn("menu:" + k, contextOptions[k])).join(""):
+      btn("menu:copyText","복사")+btn("menu:cutText","잘라내기")+btn("menu:pasteText","붙여넣기")+btn("menu:EDIT_SELECTALL","모두 선택"))+'</div>'+
       (runnable().length?'<div class="contextExtensions"><strong>확장 실행</strong>'+runnable().map(item=>btn("menu:ext_"+item.id,esc(item.name),"play")).join("")+'</div>':""),
   );
 });
@@ -5046,8 +5205,7 @@ async function go(cmd) {
     if(k.startsWith("ext_")){
       const item=runnable().find(x=>x.id===k.slice(4));
       if(!item)throw Error("확장 관리에서 실행 상태를 확인하세요.");
-      pluginPane("installed");
-      return await previewPlugin(item);
+      return await previewPlugin(item,null,true).catch(previewError);
     }
     if (Object.hasOwn(cmds, k)) {
       if (current.lock && k.startsWith("EDIT_") && k !== "EDIT_SELECTALL")
@@ -5815,6 +5973,9 @@ async function go(cmd) {
         break;
       }
 
+      case "tabPicker":
+        tabOptions($("tabs"+focus).querySelector(".tabPicker"));
+        break;
       case "tabOptions":
         tabOptions();
         break;
@@ -5835,7 +5996,7 @@ async function go(cmd) {
         hide();
         for (const x of [...docs])
           if (!x.pin && !x.dirty && x !== current && x !== watching)
-            closeDoc(x, true);
+            await closeDoc(x, true);
         break;
       case "paneMenu":
         paneMenu();
@@ -6174,9 +6335,19 @@ async function go(cmd) {
         clearFileResults();
         if ($("plans")) $("plans").textContent = "중지됨";
         break;
+      case "allFileNames":
+        $("glob").value="";
+        $("fileFilter").querySelector("summary").textContent="파일 이름으로 범위 좁히기";
+        await review(false);
+        break;
       case "fileSearchRun":
       case "review":
         await review(k==="review");
+        break;
+      case "selectPlans":
+      case "clearPlans":
+        for(const field of $("plans").querySelectorAll('input[type="checkbox"]:not(:disabled)'))field.checked=k==="selectPlans";
+        countPlans();
         break;
       case "expandHits":
       case "collapseHits":
@@ -6684,13 +6855,13 @@ async function go(cmd) {
         }
         break;
       case "runPlugin":
-        await previewPlugin(installed[arg]);
+        await previewPlugin(installed[arg]).catch(previewError);
         break;
       case "commitPlugin": {
         const x = pluginResult;
         if (!x || current !== x.d || x.rev !== current.rev)
           throw Error("문서가 변경되었습니다. 다시 실행하세요.");
-        change(x.changes||{ from: x.from, to: x.to, insert: x.insert });
+        change(x.changes||{ from: x.from, to: x.to, insert: x.insert },!!x.changes);
         for (const step of x.steps || []) recordOp(step);
         pluginResult = null;
         hide();
@@ -7106,7 +7277,7 @@ async function go(cmd) {
             from,
             to,
             insert: fn(current.state.sliceDoc(from, to)),
-          })),
+          })),current.state.selection.ranges.length>1,
         );
         recordOp({kind:"transform",id:arg});v().focus();
         break;
@@ -7160,20 +7331,8 @@ async function go(cmd) {
         }
         break;
       case "compact": {
-        let { from, to, empty } = current.state.selection.main;
-        if (empty) {
-          from = 0;
-          to = doc().length;
-        }
-        if (to - from > 2000000)
-          throw Error("정렬은 200만 문자까지 지원합니다.");
-        let s = current.state.sliceDoc(from, to);
-        change({
-          from,
-          to,
-          insert: formatJSON(s, true),
-        });
-        recordOp({kind:k});
+        await formatDocument(false,true);
+        v().focus();
         break;
       }
     }

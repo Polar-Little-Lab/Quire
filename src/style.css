@@ -1749,3 +1749,36 @@ dialog:has(.previewPage) {width:min(740px,94vw)}
 #market .extActions :is(.extPrimary,.extBlocked) {grid-column:span 2}
 #market .extActions [data-op^="rollbackPlugin:"] {grid-column:1/-1}
 #market .extActions .chosen {background:var(--tint);color:var(--blue)}
+
+/* Side panels reserve editing space even at the largest saved widths. */
+.panelGrip {flex:0 0 8px;margin-inline:-4px;position:relative;z-index:2;touch-action:none;cursor:col-resize}
+.panelGrip:hover,.panelGrip:focus-visible {outline:none;background:linear-gradient(to right,transparent 3px,var(--blue) 3px 5px,transparent 5px)}
+body:not(.side) #filesGrip,.quietMode .panelGrip,.miniMode .panelGrip,#drawerGrip:has(+ #drawer[hidden]) {display:none}
+@media(min-width:711px){
+  .side #files {width:clamp(180px,var(--files-width,222px),min(440px,27vw));flex:none}
+  #drawer {width:clamp(290px,var(--drawer-width,335px),min(620px,36vw));flex:none}
+}
+@media(max-width:1069px){#workspace:has(#drawer:not([hidden])) #filesGrip {display:none}}
+@media(max-width:970px){.side #files{--files-width:185px}#drawer{--drawer-width:290px}}
+@media(max-width:710px){.panelGrip{display:none}}
+.branch.horizontal:not(.expanded)>:first-child {flex-basis:clamp(min(240px,50% - 3px),var(--ratio) - 3px,max(100% - 246px,50% - 3px))!important}
+.branch.vertical:not(.expanded)>:first-child {flex-basis:clamp(min(150px,50% - 3px),var(--ratio) - 3px,max(100% - 156px,50% - 3px))!important}
+.tabs .tabPicker {position:sticky;right:0;z-index:1;height:100%;border-radius:0;border-left:1px solid var(--line);background:var(--bar);color:var(--blue)}
+.tabs .tabPicker:hover {background:var(--tint)}
+#modal.quickTabs {margin:0;position:fixed;inset:var(--picker-gap) var(--picker-right) auto auto;width:min(380px,95vw);max-height:min(440px,44vh);border-radius:12px}
+#modal.quickTabs.above {inset:auto var(--picker-right) var(--picker-gap) auto}
+#modal.quickTabs::backdrop {background:transparent}
+.quickTabs :is(.dh,.tabTip,.tabactions) {display:none}
+.quickTabs .tabbox {padding:12px;gap:8px;max-height:min(440px,44vh)}
+.quickTabs .tablist {max-height:min(324px,44vh - 114px);scroll-padding-block:6px}
+.tablist button>span {text-align:left}
+#drawer .inside .row button:not(.tiny),.inside>.row button {min-height:32px}
+button:is(.danger,[data-op^="deletePlugin:"],[data-op="wipeClips"],[data-op="clearDisk"],[data-op="trashFile"]) {color:var(--red)}
+button:is(.danger,[data-op^="deletePlugin:"],[data-op="wipeClips"],[data-op="clearDisk"],[data-op="trashFile"]):hover {background:color-mix(in srgb,var(--red) 12%,transparent)}
+button:disabled {opacity:.5;cursor:not-allowed}
+.editContext {display:flex;flex-wrap:wrap;gap:8px;padding:16px}
+.editContext button {min-height:34px;background:var(--bar)}
+.editContext button:hover {background:var(--tint)}
+#formatScope {display:block;margin:12px 0 6px;color:var(--blue);font-weight:600}
+#market article kbd {display:inline-block;margin-top:8px}
+#plans .diffContext,#plans label {overflow-wrap:anywhere}
