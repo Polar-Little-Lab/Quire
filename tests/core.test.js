@@ -178,3 +178,16 @@ test("extension search and author/version checks", () => {
   for (const local of [item, {...old, author:"other"}, {...item, version:"2.0.0"}])
     assert.equal(catalogRows([local], "updates", "").length, 0);
 });
+
+test("Boost-style names, POSIX classes, hex escapes and literal regions",()=>{
+  const rx=find=>scan({text:"가가 AB 12",find,rx:true}).length;
+  assert.equal(rx(String.raw`(?'word'[[:alpha:]])\k'word'`),1);
+  assert.equal(rx("[[:upper:][:digit:]]+"),2);
+  assert.equal(rx(String.raw`\x{AC00}`),2);
+  assert.equal(rx(String.raw`\Q[[:digit:]]\E`),0);
+  assert.equal(rx("[^[:digit:]]+"),1);
+});
+test("JSON macro keeps large numbers and duplicate keys",()=>{
+  const text='{"a":9007199254740993,"a":2}';
+  assert.equal(macro(text,[{kind:"pretty"},{kind:"compact"}]),text);
+});

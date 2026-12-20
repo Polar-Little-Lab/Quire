@@ -13,7 +13,7 @@ def refresh(version,corrupt=False):
  entry.update(description="목록 변환",sha256=checksum)
  send(op="resource",ticket=resource("catalog")["ticket"],data=json.dumps(dict(format=1,revision="a"*40,entries=[entry])))
  p.fill("#extQuery","테스트 목록")
- click("catalogInstall:6")
+ click("catalogInstall:community.test")
  req=resource("package")
  assert req["id"]=="community.test"
  send(op="resource",ticket=req["ticket"],data=payload(data+" " if corrupt else data))

@@ -4,6 +4,8 @@ macOS 14 이상에서 Apple Silicon과 Intel을 모두 지원합니다. ZIP을 �
 
 ### 달라진 점
 
+- 사용자 언어의 블록 주석과 추가 문자열 경계, 정규식의 POSIX 문자 클래스 일부를 지원합니다. JSON 정렬·압축과 확장 변환을 매크로로 기록할 수 있습니다.
+
 - 북극곰 아이콘과 GitHub 확장 탐색, 설치, 이전 버전 복원을 추가했습니다.
 - 편집 도구에서 Java, JavaScript, TypeScript, HTML, CSS, SQL 정렬과 저장 시 정렬을 지원합니다. 기본 설정은 꺼짐입니다.
 

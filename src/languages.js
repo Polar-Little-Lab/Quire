@@ -1,3 +1,4 @@
+import {parseExtraPairs} from "./notepadXml.js";
 import { specs, modeFor } from "./modes.js";
 import { StreamLanguage, foldService } from "@codemirror/language";
 import { cpp } from "@codemirror/lang-cpp";
@@ -145,7 +146,7 @@ for (const [name, ext] of Object.entries({
 }
 export function customLanguage({
   words,
-  comment,
+  comment, blockOpen, blockClose, extraPairs,
   operators = "",
   open,
   close,
@@ -159,16 +160,28 @@ export function customLanguage({
     .filter(Boolean)
     .sort((a, b) => b.length - a.length);
   const keywords = new Set(words.split(/[\s,]+/).map(norm));
+  const quotes = [...(open && close ? [[open,close]] : []), ...parseExtraPairs(extraPairs)]
+    .sort((a,b)=>b[0].length-a[0].length);
   const mode = StreamLanguage.define({
-    token(s) {
-      if (s.eatSpace()) return null;
+    startState:()=>({block:false}),
+    token(s,state) {
+      if (!state.block && s.eatSpace()) return null;
+      if (state.block || (blockOpen && blockClose && s.match(blockOpen))) {
+        state.block=true;
+        while(!s.eol()) {
+          if(s.match(blockClose)){state.block=false;break;}
+          s.next();
+        }
+        return "comment";
+      }
       if (comment && s.match(comment)) {
         s.skipToEnd();
         return "comment";
       }
-      if (open && close && s.match(open)) {
-        while (!s.eol() && !s.match(close)) {
-          if (s.next() === "\\\\") s.next();
+      const quote=quotes.find(([start])=>s.match(start));
+      if (quote) {
+        while (!s.eol() && !s.match(quote[1])) {
+          if (s.next() === "\\" && !s.eol()) s.next();
         }
         return "string";
       }

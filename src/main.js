@@ -2,7 +2,7 @@ import {parseCatalog,verifyPackage,acceptResource,requestResource} from "./marke
 import { catalog, rows as pluginRows } from "./catalog.js";
 import {checkShortcuts} from "./shortcutCheck.js";
 import {functionList,callContext} from "./signatures.js";
-import {parseSettings,readStyles,readLanguage,writeLanguage} from "./notepadXml.js";
+import {parseExtraPairs,parseSettings,readStyles,readLanguage,writeLanguage} from "./notepadXml.js";
 import {bytePosition,columnPosition} from "./position.js";
 import {lineCommand} from "./lineCommands.js";
 import { tagPairs } from "./visual.js";
@@ -1834,7 +1834,7 @@ function macroPane() {
       "primary",
     ) +
       note(
-        "본문 입력과 삭제, 커서 이동, 열 편집, 전체 치환을 기록합니다. 입력값에 민감한 내용을 포함하지 마세요.",
+        "입력·삭제, 커서 이동, 열 편집, 전체 치환, JSON 정렬·압축, 확장 적용 단계를 기록합니다. 입력값에 민감한 내용을 포함하지 마세요.",
       ) +
       btn("trim", "행 끝 공백 제거") +
       btn("sort", "행 정렬") +
@@ -2147,7 +2147,19 @@ async function formatDocument(auto=false) {
     throw Error("편집 위치나 문서가 변경되어 정렬을 중지했습니다.");
   if(typeof insert!=="string" || (source.trim() && !insert.trim())) throw Error("정렬 결과를 확인하세요.");
   if(source!==insert) {
+    const point=target=>{
+      const line=d.state.doc.lineAt(target);
+      return [line.number,target-line.from];
+    };
+    const anchor=point(selection.anchor), head=point(selection.head);
     change({from,to,insert});
+    if(auto){
+      const position=([n,col])=>{
+        const line=doc().line(Math.min(n,doc().lines));
+        return Math.min(line.from+col,line.to);
+      };
+      v().dispatch({selection:{anchor:position(anchor),head:position(head)}});
+    }
     if(lang==="JSON")recordOp({kind:"pretty"});
   }
 }
@@ -2902,10 +2914,11 @@ function userLang(name,saved = custom.find((x) => x.name === name),warnings=[]) 
           esc(saved?.words || "") +
           "</textarea>",
       ) +
-      [["operators","연산자 · 공백으로 구분"],["open","문자열 시작"],["close","문자열 끝"],["foldOpen","접기 시작 단어"],["foldClose","접기 끝 단어"]].map(([k,title])=>field(title,'<input id="lang'+k+'" value="'+esc(saved?.[k]||"")+'">')).join("")+
+      [["operators","연산자 · 공백으로 구분"],["blockOpen","블록 주석 시작"],["blockClose","블록 주석 끝"],["open","문자열 시작"],["close","문자열 끝"],["foldOpen","접기 시작 단어"],["foldClose","접기 끝 단어"]].map(([k,title])=>field(title,'<input id="lang'+k+'" value="'+esc(saved?.[k]||"")+'">')).join("")+
+      field("추가 문자열 경계 · 한 줄에 한 쌍",'<textarea id="langExtra" rows="2" placeholder="« »">'+esc(saved?.extraPairs||"")+'</textarea>')+
       check("langInsensitive","대소문자 무시",saved?.insensitive)+
       field("Notepad++ 사용자 언어 가져오기",'<input type="file" accept=".xml" id="langXML">')+
-      note("키워드 그룹은 합쳐집니다. 한 줄 주석, 한 쌍의 문자열 경계와 행 첫 단어 기준 접기를 지원합니다.")+
+      note("키워드 그룹은 합쳐집니다. 한 줄·블록 주석, 최대 8쌍의 문자열 경계와 행 첫 단어 기준 접기를 지원합니다.")+
       (warnings.length?note("제외된 규칙 · "+esc(warnings.join(", "))):"")+
       action("saveLang", "저장 및 적용") +btn("exportLang","XML 내보내기")+
       "</div>",
@@ -2973,7 +2986,7 @@ for (const p of get("extensions", [])) {
 const savePlugins = () => set("extensions", installed);
 let remote = [], syncingCatalog = false, marketChecked = false;
 try { remote = parseCatalog(get("marketCatalog", null)); } catch {}
-const listings = () => [...catalog, ...remote];
+const listings = () => [...remote, ...catalog];
 function redrawMarket() {
   const currentTab = $("market")?.querySelector("[aria-pressed=true]");
   if (currentTab) pluginPane(currentTab.dataset.tab, $("extQuery").value);
@@ -2988,7 +3001,10 @@ async function refreshCatalog() {
     remote = parseCatalog(data);
     set("marketCatalog", data);
     set("catalogDate", Date.now());
+    const active = document.activeElement;
+    const outside = !$("market")?.contains(active);
     redrawMarket();
+    if(outside && active?.isConnected)active.focus({preventScroll:true});
     toast("GitHub 확장 " + remote.length + "개 확인");
   } finally {
     syncingCatalog = false;
@@ -3050,7 +3066,7 @@ function pluginPane(tab = "browse", query = "") {
       (items.map(({item, icon: glyph, description, local, index, update}) => {
         const actions = [];
         if (!local || update)
-          actions.push(btn("catalogInstall:" + listings().findIndex(c => c.item.id === item.id),
+          actions.push(btn("catalogInstall:" + item.id,
             update ? "업데이트" : "설치", "", "extPrimary"));
         if (local && !local.disabled && !paused)
           actions.push(btn("runPlugin:" + index, "변경 미리보기", "play"));
@@ -5939,7 +5955,7 @@ async function go(cmd) {
         pluginPane("installed");
         break;
       case "catalogInstall":
-        await installListing(listings()[+arg]);
+        await installListing(listings().find(entry=>entry.item.id===arg));
         break;
       case "rollbackPlugin":
         rollbackPlugin(+arg);
@@ -6125,7 +6141,8 @@ async function go(cmd) {
       case "exportLang":
       case "saveLang": {
         const item = {
-          ...Object.fromEntries(["operators","open","close","foldOpen","foldClose"].map(key=>[key,$("lang"+key).value.trim()])),
+          ...Object.fromEntries(["operators","open","close","foldOpen","foldClose","blockOpen","blockClose"].map(key=>[key,$("lang"+key).value.trim()])),
+          extraPairs:$("langExtra").value.trim(),
           insensitive:$("langInsensitive").checked,
           name: $("langName").value.trim(),
           words: $("langWords").value.trim(),
@@ -6141,6 +6158,8 @@ async function go(cmd) {
           throw Error("이름, 확장자, 키워드를 확인하세요.");
         if (item.name in langs && !custom.some((x) => x.name === item.name))
           throw Error("다른 언어 이름을 사용하세요.");
+        parseExtraPairs(item.extraPairs);
+        if(!!item.blockOpen!==!!item.blockClose || /\s/.test(item.blockOpen+item.blockClose) || item.blockOpen.length>32 || item.blockClose.length>32) throw Error("블록 주석 시작과 끝을 확인하세요.");
         if(!!item.open!==!!item.close||!!item.foldOpen!==!!item.foldClose||/\s/.test(item.open+item.close)||item.operators.length>1024||item.words.length>65536||item.comment.length>8)throw Error("경계 쌍과 규칙 길이를 확인하세요.")
         if(k==="exportLang"){
          const json=writeLanguage(item)

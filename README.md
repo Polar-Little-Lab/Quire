@@ -202,3 +202,10 @@ Linux Chromium에서 1 GiB 합성 로그를 열어 페이지 도구가 보일 �
 - https://developer.mozilla.org/docs/Web/JavaScript/Reference/Global_Objects/RegExp
 - https://developer.apple.com/documentation/webkit/wkwebview
 - https://lucide.dev/license
+
+## RC5 검증과 정렬
+
+- [이전 화면 진입 10개에 추가한 동작 검사](docs/rc5-checks.md)와 [실기기 점검](docs/Quire-Mac-checklist.md)을 구분한다. 정규식은 POSIX 문자 클래스 일부와 이름 있는 그룹의 추가 표기법을 지원한다. 블록 주석과 문자열 경계 최대 8쌍을 설정할 수 있다.
+- 편집 도구 → 코드 정렬(⇧⌥F)로 선택 영역 또는 전체 문서를 정렬한다. JavaScript, TypeScript, Java, HTML, CSS는 Prettier, SQL은 sql-formatter, JSON은 원래 토큰을 보존하는 내장 정렬기를 사용한다. 새 포맷터는 처음 사용할 때만 앱의 Formatter.js를 연다.
+- 저장 시 정렬은 기본으로 꺼져 있다. 위 7개 언어의 일반 탭에서 20만 자까지 지원한다. 저장 사본과 구간 편집은 제외한다. 오류 시 자동 저장을 중단한다. SQL 방언을 확인하고 원문을 유지하려면 편집 도구에서 정렬 없이 저장을 사용한다.
+- 카탈로그는 GitHub API에서 github-actions[bot]의 검증된 게시 커밋을 확인하고 그 커밋의 catalog.json을 읽는다. 설치할 때만 해당 Release의 JSON을 받아 SHA-256 및 메타데이터를 확인한다. GitHub의 서명 검증 결과에 의존하며 확장 제작자 개인의 서명을 검증하지 않는다.

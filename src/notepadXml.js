@@ -32,8 +32,8 @@ export function readLanguage(xml) {
     part(delimiters, i * 3 + 2),
   ]).filter(([a, b]) => a && b);
   const warnings = [];
-  if (part(group("Comments"), 3)) warnings.push("블록 주석");
-  if (pairs.length > 1) warnings.push("두 번째 이후 문자열 경계");
+
+
   if (
     [...lists].some(
       ([k, v]) =>
@@ -53,6 +53,9 @@ export function readLanguage(xml) {
         .join(" ")
         .trim(),
       comment: part(group("Comments"), 0),
+      blockOpen: part(group("Comments"), 3),
+      blockClose: part(group("Comments"), 4),
+      extraPairs:pairs.slice(1).map(x=>x.join(" ")).join("\n"),
       operators: [group("Operators1"), group("Operators2")].join(" ").trim(),
       open: pairs[0]?.[0] || "",
       close: pairs[0]?.[1] || "",
@@ -82,8 +85,9 @@ export function writeLanguage(item) {
     caseIgnored: item.insensitive ? "yes" : "no",
   });
   const lists = child(u, "KeywordLists");
+  const delimiters = [[item.open,item.close],...parseExtraPairs(item.extraPairs)];
   for (const [name, text] of Object.entries({
-    Comments: "00" + (item.comment || "") + " 01 02 03 04",
+    Comments: "00" + (item.comment || "") + " 01 02 03" + (item.blockOpen||"") + " 04" + (item.blockClose||""),
     Keywords1: item.words,
     Operators1: item.operators,
     "Folders in code1, open": item.foldOpen,
@@ -92,7 +96,7 @@ export function writeLanguage(item) {
       { length: 24 },
       (_, i) =>
         String(i).padStart(2, "0") +
-        (i === 0 ? item.open || "" : i === 2 ? item.close || "" : ""),
+        (i%3===1 ? "" : delimiters[Math.floor(i/3)]?.[i%3===0?0:1] || ""),
     ).join(" "),
   }))
     child(lists, "Keywords", { name }, text || "");
@@ -153,4 +157,11 @@ export function readStyles(xml, langs, options) {
   }
   if (!count) throw Error("적용할 키워드·문자열·숫자 스타일이 없습니다.");
   return { tokens, count, skipped };
+}
+
+export function parseExtraPairs(text="") {
+  const pairs=text.trim()?text.trim().split(/\r?\n/).map(line=>line.trim().split(/\s+/)):[];
+  if(pairs.length>7 || pairs.some(pair=>pair.length!==2 || pair.some(x=>!x || x.length>32)))
+    throw Error("추가 문자열 경계는 한 줄에 시작과 끝을 공백으로 구분해 최대 7쌍 입력하세요.");
+  return pairs;
 }
