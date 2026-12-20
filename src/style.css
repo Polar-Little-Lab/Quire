@@ -1618,3 +1618,8 @@ select[aria-expanded=true] {outline:2px solid var(--blue);outline-offset:1px}
   .guide .shortcutTable thead th:nth-child(2) {width:42%}
   .guide .shortcutTable kbd {letter-spacing:0;font-size:12px;padding-inline:3px}
 }
+.guide .shortcutTable kbd {margin-block:2px}
+.guide .guideJump {display:inline-flex;width:auto;max-width:100%;height:auto;min-height:34px;gap:7px;padding:6px 11px;color:var(--blue);background:var(--tint);white-space:normal;line-height:1.5;font-size:13px}
+.guide .guideJump:hover {text-decoration:underline;text-underline-offset:3px}
+.guide .relatedGuides {display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin-top:24px;padding-top:16px;border-top:1px solid var(--line);font-size:13px}
+.guide .relatedGuides span {margin-right:4px}

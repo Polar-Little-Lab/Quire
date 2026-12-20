@@ -33,11 +33,8 @@ with sync_playwright() as pw:
     page.add_style_tag(content=""".guideTarget{outline:2px solid #db182c!important;outline-offset:-2px!important;
     border-radius:6px!important;position:relative;z-index:2;box-shadow:none!important}
     .cm-selectionBackground.guideTarget{position:absolute;outline-offset:2px!important}""")
-    for op in ['more','find','open','plugins','settings','split','help']:
+    for op in ['more','find','open','plugins','settings','split']:
         capture(op,op,width=250 if op=='open' else 355,height=50)
-    action('help').click()
-    capture('tab','help:다중 커서',194,132,46)
-    action('hide').click()
     action("settings").click()
     capture("keys","keys",410,62,12)
     action('hide').click()

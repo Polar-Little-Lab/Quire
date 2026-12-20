@@ -18,7 +18,7 @@ export function regexGuide() {
       .join("") +
     "</tbody></table>";
   return (
-    '<p class="guideIntro">찾기에서 <b>.* 정규식</b>을 켜고 패턴을 입력하세요. 양쪽에 슬래시를 붙이지 않습니다.</p>' +
+    '<p class="guideIntro">찾기에는 패턴만 입력하세요. 예를 들어 숫자는 <code>/\\d+/</code> 대신 <code>\\d+</code>로 찾습니다.</p>' +
     '<table class="syntaxTable dateGuide"><caption>날짜 순서 바꾸기</caption><tbody>' +
     [
       ["원문", "2026-12-20"],
@@ -74,13 +74,13 @@ export function regexGuide() {
       [
         [
           "기본",
-          "숫자, 날짜, 단어처럼 규칙이 있는 내용을 찾을 때 씁니다. ^와 $는 각 줄의 시작과 끝입니다. 바꾸기에는 실제로 묶은 괄호 번호만 쓰세요.",
+          "숫자, 날짜, 단어처럼 규칙이 있는 내용을 찾습니다. 실제로 묶은 괄호 번호만 바꾸기에 쓸 수 있습니다.",
         ],
         ["Aa", "끄면 영문 대소문자를 구분하지 않습니다."],
         ["(?s)", "점이 줄바꿈에도 일치합니다."],
         [
           "고급 정규식",
-          "괄호 안에 또 괄호가 있을 때처럼 같은 규칙이 반복되는 구조를 찾습니다. Mac 앱의 기본 창에서 정규식을 켠 뒤 선택하세요.",
+          "같은 규칙이 여러 겹으로 반복되는 구조를 찾습니다.",
         ],
       ],
     ) +
@@ -92,7 +92,7 @@ export function regexGuide() {
         ["고급 정규식", "<code>\\((?:[^()]++|(?R))*\\)</code>", "<code>(a(b)c)</code> · 바깥 괄호까지"],
       ], " regexComparison",
     ) +
-    '<details class="regexDetails"><summary>검색 방식 자세히 보기</summary><p class="guideIntro">기본 정규식은 JavaScript 문법을 사용합니다. 고급 정규식은 Notepad++에서도 쓰는 Boost.Regex를 사용하며 일부 문법과 바꾸기 결과가 다를 수 있습니다. 대용량 파일의 전체 검색은 기본 방식으로 한 줄씩 처리합니다.</p></details>' +
+    '<details class="regexDetails"><summary>검색 방식 자세히 보기</summary><p class="guideIntro">기본 정규식은 JavaScript 문법을 사용합니다. 고급 정규식은 Notepad++에서도 쓰는 Boost.Regex를 사용하며 일부 문법과 바꾸기 결과가 다를 수 있습니다.</p></details>' +
     table(
       "Notepad++ 호환 예시",
       ["패턴", "용도"],
