@@ -122,7 +122,8 @@ import {
 import { encode, decode, encodings, ends } from "./codec.js";
 import { apply, formatJSON } from "./core.js";
 import { regexGuide } from "./regexGuide.js";
-import { guide, shortcutGroups } from "./guide.js";
+import { illustratedPath, multiGuide } from "./visualGuide.js";
+import { guide, shortcutGroups, multiKeys } from "./guide.js";
 import { commandIcons } from "./commandIcons.js";
 const icons = {
   ...commandIcons,
@@ -1379,7 +1380,7 @@ function status() {
     btn(
       "goto",
       s.selection.ranges.length > 1
-        ? s.selection.ranges.length + "개 선택"
+        ? "커서 " + s.selection.ranges.length + "개"
         : l.number +
             "행 " +
             (m.head - l.from + 1) +
@@ -1512,9 +1513,11 @@ function hide() {
     merger.destroy();
     merger = null;
   }
+  const returnToHelp = $("modal").matches(".guide[open]") && $("drawer").querySelector('.dh button[data-op^="help:"]');
   $("modal").close();
   syncWindowChrome();
   $("modal").innerHTML = "";
+  if (returnToHelp) return returnToHelp.focus({preventScroll:true});
   v()?.focus();
 }
 const field = (title, content) =>
@@ -1543,14 +1546,35 @@ function recordOp(o) {
   }
 }
 
-function shortcutTable() {
-  const groups = shortcutGroups.map(([group, rows]) =>
+function normalizeShortcut(value) {
+  const s=value.toLowerCase().replace(/command|cmd|커맨드/g,"⌘").replace(/option|alt|옵션/g,"⌥")
+    .replace(/control|ctrl|컨트롤/g,"⌃").replace(/shift|시프트/g,"⇧").replace(/backspace/g,"⌫")
+    .replace(/delete/g,"⌦").replace(/arrowup/g,"↑").replace(/arrowdown/g,"↓")
+    .replace(/[+\s]/g,"");
+  return [...s.matchAll(/[⌘⌥⌃⇧]/g)].map(m=>m[0]).sort().join("")+s.replace(/[⌘⌥⌃⇧]/g,"");
+}
+function shortcutResults(query="") {
+  const ops=bindable(), user=Object.entries(shortcuts).filter(([id])=>Object.hasOwn(ops,id)).map(([id,k])=>[ops[id],k]);
+  const q=normalizeShortcut(query);
+  const groups=[["직접 지정",user],...shortcutGroups].map(([group,rows])=>[group,
+    rows.filter(([label,key])=>[group,label,key].some(v=>normalizeShortcut(v).includes(q)))
+  ]).filter(([,rows])=>rows.length);
+  return groups.length ? shortcutTable(groups) : note("일치하는 단축키가 없습니다.");
+}
+function shortcutGuide() {
+  return illustratedPath("가이드 열기")+illustratedPath("기본과 단축키")+
+    '<p class="note">⌘ Command　⌥ Option　⇧ Shift　⌃ Control　⌫ 뒤로 삭제　⌦ 앞으로 삭제<br>Mac 설정에 따라 기능 키는 fn과 함께 누르세요. 시스템 단축키가 먼저 작동할 수 있어요.</p>'+
+    searchField("shortcutQuery","기능 또는 단축키 검색 · 예시  다중 커서, Cmd+D")+
+    '<div id="shortcutList">'+shortcutResults()+'</div>';
+}
+function shortcutTable(rowsByGroup) {
+  const groups = rowsByGroup.map(([group, rows]) =>
     "<tbody>" + rows.map(([label, key], i) =>
       "<tr>" + (i ? "" : `<th scope="rowgroup" rowspan="${rows.length}">${esc(group)}</th>`) +
       `<td>${esc(label)}</td><td><kbd>${esc(key)}</kbd></td></tr>`
     ).join("") + "</tbody>"
   );
-  return '<table class="syntaxTable shortcutTable" aria-label="기본 단축키">' +
+  return '<table class="syntaxTable shortcutTable" aria-label="단축키">' +
     '<thead><tr><th scope="col">분류</th><th scope="col">기능</th><th scope="col">단축키</th></tr></thead>' +
     groups.join("") + "</table>";
 }
@@ -1561,10 +1585,12 @@ function help(page="기본과 단축키") {
   const title=n=>n==="정규식 기준"?"정규식 가이드":n
   const links=[first,...Object.keys(guide).filter(n=>n!==first)].map(n=>
     btn("help:"+n,title(n),"book",n===page?"chosen":"")).join("")
-  const body=page==="정규식 기준"?regexGuide():
-    (page===first ? shortcutTable() : "") + guide[page].map(([t,b])=>"<h4>"+esc(t)+"</h4>"+note(esc(b))).join("")
+  const body=page==="다중 커서" ? multiGuide(shortcutTable([["다중 커서", multiKeys]])) :
+    (page===first ? shortcutGuide() : illustratedPath(page)) +
+    (page==="정규식 기준" ? regexGuide() : guide[page].map(([t,b])=>"<h4>"+esc(t)+"</h4>"+note(esc(b))).join(""))
   modal("가이드 및 FAQ",'<div class="lesson"><aside>'+links+
     '</aside><div class="lessonbody" tabindex="0"><h2>'+title(page)+'</h2>'+body+"</div></div>",true)
+  if(page===first) $("shortcutQuery").oninput=e=>$("shortcutList").innerHTML=shortcutResults(e.target.value)
   $("modal").querySelector(".lesson aside .chosen").setAttribute("aria-current","page")
 }
 let searchRange=null,incrementTimer
@@ -5759,7 +5785,7 @@ async function go(cmd) {
             btn("multi:next", "다음 선택 추가") +
             btn("multi:skip", "현재 건너뛰기") +
             btn("multi:remove", "마지막 선택 해제"),
-          "열 편집",
+          "다중 커서",
         );
         break;
       case "multi":

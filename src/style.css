@@ -1602,3 +1602,19 @@ select[aria-expanded=true] {outline:2px solid var(--blue);outline-offset:1px}
 .guide .regexDetails {margin:0 0 20px}
 .guide .regexDetails summary {cursor:pointer;color:var(--blue);padding:6px 0;font-weight:600}
 .syntaxTable.regexComparison tr>:nth-child(2) {width:42%}
+
+.guidePath {margin:14px 0 18px;border:1px solid var(--line);border-radius:10px}
+.guidePath summary {padding:12px 14px;color:var(--blue);font-weight:600;font-size:14px;cursor:pointer}
+.guideSteps {padding:0;list-style:none;counter-reset:step;margin:14px 0 22px}
+.guidePath .guideSteps {margin:6px 14px 18px}
+.guideSteps li {display:grid;grid-template-columns:24px minmax(0,1fr);gap:10px;align-items:start}
+.guideSteps li+li {margin-top:20px}
+.guideSteps li::before {counter-increment:step;content:counter(step);text-align:center;font-size:13px;font-weight:650;line-height:24px;border-radius:50%;background:var(--tint);color:var(--blue)}
+.guideSteps figure {margin:0;font-size:14px;line-height:1.7;word-break:keep-all;overflow-wrap:anywhere}
+.guideSteps img {display:block;max-width:100%;height:auto;margin-top:8px;border:1px solid var(--line);border-radius:8px}
+.guide .shortcutTable kbd {min-width:0;max-width:100%;white-space:normal;overflow-wrap:anywhere;padding-inline:6px}
+.guide .tabsearch input {min-width:0}
+@media(max-width:600px){
+  .guide .shortcutTable thead th:nth-child(2) {width:42%}
+  .guide .shortcutTable kbd {letter-spacing:0;font-size:12px;padding-inline:3px}
+}
