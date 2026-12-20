@@ -18,6 +18,12 @@ click("theme:2");click("hide")
 assert p.locator("#tools button").evaluate_all("""xs=>xs.every(x=>x.scrollWidth<=x.clientWidth+1 && parseFloat(getComputedStyle(x).paddingLeft)>=12)""")
 assert p.locator('[data-op=split]:visible,[data-op=paneMenu]:visible').count()==1
 menu("extras")
+assert not p.locator("#sqlDialect").count()
+assert p.locator("#formatTools [data-op=formatCode]").is_disabled()
+choose("documentLanguage")
+p.locator("#choicePopup").get_by_role("option",name="SQL",exact=True).click()
+assert p.input_value("#documentLanguage")=="SQL"
+assert p.locator("#formatTools [data-op=formatCode]").is_enabled()
 choose("sqlDialect")
 snap("choice","#drawer")
 p.locator("#choicePopup [role=option]",has_text="PostgreSQL").click()

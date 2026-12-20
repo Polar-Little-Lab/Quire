@@ -1695,3 +1695,8 @@ dialog:has(.previewPage) {width:min(740px,94vw)}
 #spacePreview .spaceMark {color:var(--blue);opacity:.85}
 #spacePreview .dialogActions {justify-content:flex-end}
 #spaceStatus {flex:1 1 230px;color:var(--dim);font-size:13px}
+
+#formatTools {display:grid;grid-template-columns:minmax(0,1fr);gap:14px;margin-bottom:12px}
+#drawer #formatTools .form,#formatTools .note {margin:0}
+#formatTools .primary {min-height:36px;justify-content:center}
+#formatTools .primary:disabled {background:var(--hover);color:var(--dim);cursor:not-allowed}
