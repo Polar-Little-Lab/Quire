@@ -273,7 +273,18 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMess
         checking=true
         web.callAsyncJavaScript("return await window.quireFlush()", arguments:[:], in:nil, in:.page) { [self] result in
             let saved=((try? result.get()) as? Bool) == true
-            let ok=saved || confirm("세션 보관을 확인하지 못했습니다. 저장하지 않은 변경을 버리고 종료할까요?")
+            var ok=saved
+            if !saved {
+                let alert=NSAlert()
+                alert.alertStyle = .warning
+                alert.messageText="저장하지 않은 변경이 있을 수 있습니다."
+                alert.informativeText="모든 변경이 복구본에 보관됐는지 확인할 수 없습니다. 편집기로 돌아가 문서를 저장하세요."
+                let cancel=alert.addButton(withTitle:"편집기로 돌아가기")
+                cancel.keyEquivalent="\r"
+                let discard=alert.addButton(withTitle:"저장하지 않고 종료")
+                discard.hasDestructiveAction=true
+                ok=alert.runModal() == .alertSecondButtonReturn
+            }
             checking=false;quitting=ok
             NSApp.reply(toApplicationShouldTerminate:ok)
         }

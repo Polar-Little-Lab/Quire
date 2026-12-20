@@ -28,6 +28,8 @@ import {
   autocompletion,
   completeAnyWord,
   startCompletion,
+  closeCompletion,
+  completionStatus,
   completeFromList,
 } from "@codemirror/autocomplete";
 import { numberLabel } from "./core.js";
@@ -694,7 +696,13 @@ function init(d, text) {
             if ($("count")) $("count").textContent = "다시 검색";
           }
         }
-        if (u.docChanged || u.selectionSet) status();
+        if (u.docChanged || u.selectionSet) {
+          status();
+          if(drawer==="col" && d===current && u.view===v()){
+            const active=$("columnEditor");
+            queueMicrotask(()=>{if(active&&active===$("columnEditor")&&u.view===v())col(true)});
+          }
+        }
         if ((u.viewportChanged || u.docChanged) && pref.map)
           requestAnimationFrame(() => drawMap(d));
       }),
@@ -740,9 +748,11 @@ function replaceNode(n, target, value) {
 }
 function prune(n) {
   if (!n.dir) {
+    const index=n.tabs.indexOf(n.id);
     n.tabs = n.tabs.filter((id) => byID(id));
     if (!n.tabs.includes(n.id)) {
-      n.id = n.tabs[0];
+      n.id = n.tabs[Math.max(0,Math.min(index,n.tabs.length-1))];
+      n.left=0;
       n.top = byID(n.id)?.scroll || 0;
       delete n.cursor;
     }
@@ -1159,7 +1169,10 @@ async function closeDoc(d, all = false) {
   ) {
     group.tabs = group.tabs.filter((id) => id !== d.id);
     root = prune(root);
+    resetSearch();
     mount();
+    switchedPanel();
+    v().focus();
     return;
   }
   if(!all&&floating?.d===d&&!floating.win.closed){
@@ -1181,14 +1194,28 @@ async function closeDoc(d, all = false) {
   if (floating?.d === d) closeFloat();
   if (watching === d) stopTail();
   else if(!d.page&&!d.changedDuringTail&&d!==linkedDoc)rememberClosed(d);
+  // Pick a neighbour in visible (pinned-first) order before pruning the tree.
+  for(const pane of leaves()){
+    if(pane.id!==d.id)continue;
+    const order=pane.tabs.map(byID).filter(Boolean).sort((a,b)=>Number(!!b.pin)-Number(!!a.pin));
+    const index=order.indexOf(d),next=order[index+1]||order[index-1];
+    if(next){
+      pane.id=next.id;
+      pane.top=next.scroll||0;
+      pane.left=0;
+      delete pane.cursor;
+    }
+  }
   docs = docs.filter((x) => x !== d);
   const token=d.token||d.page?.token
   if(token&&!docs.some(x=>(x.token||x.page?.token)===token))native?.postMessage({op:"releaseDocument",token})
   root = prune(root);
+  if(root&&leaves().includes(group))focus=leaves().indexOf(group);
   if (!root) root = leaf(docs[0] || make("제목 없음 " + (seq + 1)));
   resetSearch();
   mount();
   switchedPanel();
+  v().focus();
 }
 let floating = null,windowMode="",alwaysAbove=false;
 function changeWindowMode(mode){
@@ -1484,6 +1511,7 @@ function tabs() {
     btn("recovery", "저장 및 복구", "undo");
   $("title").textContent = displayName(current) + (current.dirty ? " •" : "");
   document.title = current.name + " — Quire";
+  syncTriggers();
 }
 const graphemes=new Intl.Segmenter("ko",{granularity:"grapheme"});
 function charCount(doc,from,to){
@@ -1521,10 +1549,10 @@ function status() {
   $("status").innerHTML =
     btn(
       "recovery",
-      !auto
-        ? "복구 꺼짐"
-        : storeError
-          ? "복구 오류"
+      storeError
+        ? (recoveryLocked?"복구 잠김":"복구 오류")
+        : !auto
+          ? "자동 보관 꺼짐"
           : storedAt
             ? "복구본 " +
               new Date(storedAt).toLocaleTimeString("ko-KR", { hour12: false })
@@ -1560,6 +1588,7 @@ function status() {
     btn("format", current.enc) +
     btn("format", current.eol) +
     btn("wrap", pref.wrap ? "자동 줄바꿈 켬" : "자동 줄바꿈 끔");
+  syncTriggers($("status"));
 }
 // Match the actual toolbar surface, including the dimming layer behind dialogs.
 let lastChrome;
@@ -1704,6 +1733,7 @@ function show(id, name, body, help = panelGuides[id] || "") {
     '</div><div class="inside">' +
     body +
     "</div>";
+  syncTriggers();
 }
 function closeDrawer() {
   if(drawer==="folder")rememberFileQuery();
@@ -1714,6 +1744,7 @@ function closeDrawer() {
   drawer = "";
   $("drawer").hidden = true;
   $("drawer").innerHTML = "";
+  syncTriggers();
 }
 function modal(name, body, wide = false) {
   $("modal").removeAttribute("aria-label");
@@ -1882,7 +1913,7 @@ function resetSearch() {
   hits = [];
   hit = -1;
   for (let x of views) x.view.dispatch({ effects: hitChange.of([]) });
-  if ($("count")) $("count").textContent = "";
+  if ($("count")) { $("count").textContent = ""; $("count").removeAttribute("title"); }
 }
 function syncRegexOptions() {
   const regex = $("findbar").querySelector('[data-op="regex"]');
@@ -1895,12 +1926,17 @@ function syncRegexOptions() {
   }
 }
 function findBar(repl = false, incremental=false) {
+  const selection=current.state.selection.main;
+  if(!searchOpen&&!query.rx&&!query.ext&&!selection.empty&&selection.to-selection.from<=256){
+    const picked=doc().sliceString(selection.from,selection.to);
+    if(!picked.includes("\n"))query.find=picked;
+  }
   const previousScope=searchOpen&&$("inSelection")?.checked
   resetSearch()
   searchOpen = true;
   const el = $("findbar");
   el.hidden = false;
-  el.innerHTML = `<div class="row">${btn("reveal", "", "down", "", "바꾸기 표시 전환")}<input id="needle" placeholder="찾을 내용" aria-label="찾을 내용" spellcheck="false" value="${esc(query.find)}">${btn("case", "Aa", "", query.exact ? "chosen" : "", "대소문자 구분")}${btn("regex", ".* 정규식", "", query.rx ? "chosen" : "", "정규식 사용")}<small id="count"></small>${btn("prev", "", "up", "", "이전")}${btn("next", "", "down", "", "다음")}${btn("regexGuide", "<span>정규식 가이드</span>", "book","regexGuide","정규식 가이드")}${btn("endfind", "", "x", "", "닫기")}</div>
+  el.innerHTML = `<div class="row">${btn("reveal", "", "down", "", "바꾸기 표시 전환")}<input id="needle" placeholder="찾을 내용" aria-label="찾을 내용" spellcheck="false" value="${esc(query.find)}">${btn("case", "Aa", "", query.exact ? "chosen" : "", "대소문자 구분")}${btn("regex", ".* 정규식", "", query.rx ? "chosen" : "", "정규식 사용")}<small id="count" role="status"></small>${btn("prev", "", "up", "", "이전")}${btn("next", "", "down", "", "다음")}${btn("regexGuide", "<span>정규식 가이드</span>", "book","regexGuide","정규식 가이드")}${btn("endfind", "", "x", "", "닫기")}</div>
  <div id="replacebar" class="row" ${repl ? "" : "hidden"}><textarea id="substitute" rows="1" placeholder="바꿀 내용" aria-label="바꿀 내용"></textarea>${btn("one", "한 건 바꾸기")}${action("all", "모두 바꾸기")}${btn("folder", "여러 파일 검색")}</div>`;
 
   el.insertAdjacentHTML("beforeend",'<div class="row search-options">'+check("inSelection","선택 영역만",previousScope)+check("findWhole","단어 단위",!!query.whole)+check("findExtended","특수 문자",!!query.ext)+check("findWrap","처음부터 다시",query.wrap!==false)+check("incremental","즉시 찾기",incremental)+(native?check("boost","고급 정규식",false):"")+'</div>')
@@ -1953,16 +1989,22 @@ function findBar(repl = false, incremental=false) {
     resetSearch();if($("incremental").checked&&query.find&&!eventInComposition)liveFind();
   };
   let eventInComposition=false;$("needle").oncompositionstart=()=>{eventInComposition=true;clearTimeout(incrementTimer)};$("needle").oncompositionend=()=>{eventInComposition=false;input()};
-  $("needle").oninput = $("substitute").oninput = input;
-  $("needle").onkeydown = (e) => {
-    if (e.key === "Enter" && !e.isComposing) go(e.shiftKey ? "prev" : "next");
+  $("needle").oninput = input;
+  $("substitute").oninput = () => {
+    query.replace=$("substitute").value;
+    resetSearch();
   };
+  $("needle").onkeydown = (e) => {
+    if (e.key === "Enter" && !e.isComposing&&e.keyCode!==229){e.preventDefault();go(e.shiftKey ? "prev" : "next");}
+  };
+  syncTriggers();
   $("needle").focus();
   $("needle").select();
 }
 function endfind() {
   searchOpen = false;
   $("findbar").hidden = true;
+  syncTriggers();
   resetSearch();
   v().focus();
 }
@@ -1979,7 +2021,7 @@ async function search() {
     if(!$("incremental")?.checked)logSearch();hits = result;
     hit = -1;
     v().dispatch({ effects: hitChange.of(result) });
-    $("count").textContent = hits.length + "건";
+    $("count").textContent = hits.length ? hits.length+"건" : "결과 없음";
     return hits.length > 0;
   } catch (e) {
     if(id!==searchVersion)return false;
@@ -2001,7 +2043,9 @@ async function nextHit(dir) {
   revealRange(v(), h.from, h.to);
   $("count").textContent = hit + 1 + " / " + hits.length;
 }
-function col() {
+function col(keep=false) {
+  const inputs=["colmode","colvalue","step","repeatNum","widthNum","radix"];
+  const draft=keep&&$("colmode")?inputs.map(id=>$(id).value):null;
   const s = current.state.selection,
     main = s.main,
     from = doc().lineAt(main.from).number,
@@ -2010,12 +2054,24 @@ function col() {
     s.ranges.length > 1
       ? s.ranges
       : Array.from({ length: to - from + 1 }, (_, i) => doc().line(from + i));
-  show(
-    "col",
-    "열 편집",
-    `<small>${ranges.length}개 영역 선택</small><div class="row">${btn("multiUp", "위에 커서 추가")}${btn("multiDown", "아래에 커서 추가")}${btn("multiAll", "일치 항목 모두 선택")}</div>${field("작업", select("colmode", ["앞에 추가", "뒤에 추가", "번호 매기기", "내용 교체"], "앞에 추가"))}${field("삽입할 값 · 번호는 시작값", '<input id="colvalue" placeholder="예시  KR-">')}<div id="numOpts" hidden>${field("증가량", '<input type="number" id="step" value="1">')}${field("반복 행", '<input type="number" min="1" id="repeatNum" value="1">')}${field("최소 자릿수", '<input type="number" min="0" max="64" id="widthNum" value="0">')}${field("진법", select("radix", ["10", "16", "8", "2"], "10"))}</div><h4>결과 미리보기</h4><pre id="colprev"></pre>${action("applyCol", ranges.length + "개 영역에 적용")}${note("여러 줄을 선택하면 각 행 전체에, 여러 커서를 두면 각각 선택한 부분에 적용합니다.")}`,
-    "열 편집",
-  );
+  const multi=s.ranges.length>1;
+  const target=multi?ranges.length+"개 위치":from===to?from+"행":from+"–"+to+"행";
+  show("col","열 편집",
+    '<section id="columnEditor"><div class="colActions">'+
+    btn("multiUp","위에 커서 추가","up")+btn("multiDown","아래에 커서 추가","down")+
+    btn("multiAll","일치 항목 모두 선택","find")+'</div>'+
+    field("작업",select("colmode",["앞에 추가","뒤에 추가","번호 매기기","내용 교체"],"앞에 추가"))+
+    field('<span id="colLabel"></span>','<input id="colvalue" autocomplete="off">')+
+    '<div id="numOpts" hidden>'+
+    field("증가량",'<input type="number" id="step" value="1">')+
+    field("반복 행",'<input type="number" min="1" id="repeatNum" value="1">')+
+    field("최소 자릿수",'<input type="number" min="0" max="64" id="widthNum" value="0">')+
+    field("진법",select("radix",["10","16","8","2"],"10"))+'</div>'+
+    '<div class="colPreview"><h4>결과 미리보기<small>'+target+(ranges.length>4?" · 처음 4개":"")+'</small></h4>'+
+    '<pre id="colprev" role="status"></pre></div>'+
+    action("applyCol",target+"에 적용")+
+    note(multi?"각 커서 위치 또는 선택한 부분에 적용합니다.":main.empty?"커서가 있는 행 전체에 적용합니다.":"선택한 문자가 포함된 행 전체에 적용합니다.")+'</section>',"열 편집");
+  if(draft)inputs.forEach((id,i)=>$(id).value=draft[i]);
   const state = current.state,
     mode = $("colmode"),
     val = $("colvalue");
@@ -2031,9 +2087,11 @@ function col() {
       mode.value === "번호 매기기" &&
       (!Number.isSafeInteger(num().repeat) ||
         num().repeat < 1 ||
-        !Number.isSafeInteger(num().step))
+        !Number.isSafeInteger(num().step)||$("step").value==="")
     )
       throw Error("반복 행은 양의 정수, 증가량은 정수여야 합니다.");
+    if(mode.value==="번호 매기기"&&(!Number.isInteger(num().width)||num().width<0||num().width>64))
+      throw Error("최소 자릿수는 0~64 사이의 정수로 입력하세요.");
     let m = mode.value;
     if (m === "번호 매기기" && !Number.isSafeInteger(Number(val.value || 1)))
       throw Error("시작값에 정수를 입력하세요.");
@@ -2050,26 +2108,44 @@ function col() {
       return { from, to, insert };
     });
   }
+  const preview=$("colprev"),apply=$("columnEditor").querySelector(".primary");
   const update = () => {
+    const numbering=mode.value==="번호 매기기",replace=mode.value==="내용 교체";
+    $("numOpts").hidden=!numbering;
+    $("colLabel").textContent=numbering?"시작 번호":replace?"바꿀 내용":"삽입할 값";
+    val.placeholder=numbering?"기본값 1":replace?"비우면 대상 내용이 삭제됩니다":"예시  KR-";
+    apply.disabled=true;
+    preview.className="";
     try {
-      $("colprev").textContent = edits(true)
-        .map((o) => o.insert)
-        .join("\n");
+      if(state.doc!==doc()||!state.selection.eq(current.state.selection))
+        throw Error("편집 범위가 바뀌었습니다. 열 편집을 다시 여세요.");
+      if(!val.value&&!numbering&&!replace){
+        preview.className="muted";
+        preview.textContent="값을 입력하면 결과가 표시됩니다.";
+        return;
+      }
+      const rows=edits(true);
+      const deleting=replace&&!val.value;
+      preview.textContent=deleting?"대상 내용을 삭제합니다.":rows.map(o=>o.insert||"빈 행").join("\n");
+      apply.textContent=target+(deleting?" 내용 삭제":"에 적용");
+      apply.disabled=deleting&&ranges.every(o=>o.from===o.to);
+      if(apply.disabled)preview.textContent="지울 글자를 먼저 선택하세요.";
     } catch (e) {
-      $("colprev").textContent = e.message;
+      preview.className="warn";
+      preview.textContent=e.message;
     }
   };
-  mode.onchange = () => {
-    $("numOpts").hidden = mode.value !== "번호 매기기";
-    update();
-  };
-  val.oninput = $("numOpts").oninput = update;
+  mode.onchange=val.oninput=$("numOpts").oninput=update;
   update();
-  val.focus();
-  $("drawer").querySelector(".primary").onclick = () => {
+  if(!draft)val.focus({preventScroll:true});
+  val.onkeydown=e=>{
+    if(e.key==="Enter"&&!e.isComposing&&e.keyCode!==229&&!apply.disabled){e.preventDefault();apply.click()}
+  };
+  apply.onclick = () => {
     try {
-      if (state.doc !== doc())
-        throw Error("본문이 변경됐습니다. 열 편집을 다시 여세요.");
+      update();
+      if(apply.disabled)return;
+      if(mode.value==="내용 교체"&&!val.value&&!confirm(target+"의 내용을 지울까요?"))return;
       change(edits(false));
       recordOp({
         kind: "col",
@@ -2871,7 +2947,7 @@ function clearFileResults() {
 let previousFiles;
 function rememberFileQuery(){
   if($("fileNeedle"))previousFiles={
-    source:JSON.stringify(query),query:fileQuery(true),scope:$("scope").selectedIndex,glob:$("glob").value,
+    source:JSON.stringify(query),query:fileQuery(true),scope:$("scope").value,glob:$("glob").value,
     filter:$("fileFilter").open,replace:$("fileReplace").open,
     searched:!!$("plans").querySelector('[role="status"]'),root:folderFiles,
     scroll:$("drawer").scrollTop,
@@ -2883,7 +2959,9 @@ function folder(project=false) {
   if(drawer==="folder"&&!searchOpen&&!project){
     $("fileNeedle").focus();$("fileNeedle").select();return;
   }
-  const last=!searchOpen&&!project&&previousFiles?.source===JSON.stringify(query)?previousFiles:null;
+  const scopes=["열린 문서","선택한 폴더",...projects.flatMap((rows,i)=>rows.length?["project"+i]:[])];
+  const last=!searchOpen&&!project&&previousFiles?.source===JSON.stringify(query)&&
+    scopes.includes(previousFiles.scope)?previousFiles:null;
   const fromReplace=searchOpen && !$("replacebar").hidden;
   if(searchOpen)endfind();
   clearFileResults();
@@ -2894,7 +2972,7 @@ function folder(project=false) {
     '<div class="row fileFlags">'+check("fileCase","대소문자 구분",query.exact)+check("fileRegex","정규식",query.rx)+
     check("fileWhole","단어 단위",query.whole)+check("fileExt","특수 문자",query.ext)+
     (native?check("fileBoost","고급 정규식",query.boost):"")+'</div>'+
-    field("검색 범위",select("scope",["열린 문서","선택한 폴더","프로젝트 1","프로젝트 2","프로젝트 3"],folderFiles.length?"선택한 폴더":"열린 문서"))+
+    field("검색 범위",select("scope",scopes,project?"project"+panelIndex:folderFiles.length?"선택한 폴더":"열린 문서"))+
     '<div class="row fileRoot"><small id="fileRoot"></small>'+btn("pick","폴더 선택","open")+'</div>'+
     '<details id="fileFilter"><summary>파일 이름으로 범위 좁히기</summary>'+
     field("파일 이름 패턴",'<input id="glob" placeholder="예: *.md;*.txt" spellcheck="false">')+'</details>'+
@@ -2904,18 +2982,27 @@ function folder(project=false) {
     btn("review","변경 미리보기","replace")+'</details></section>'+
     (batchUndo.length?btn("rollback","직전 일괄 변경 되돌리기","undo"):"")+
     '<div id="plans"></div>',"파일과 검색");
+  for(const option of [...$("scope").options].slice(2)){
+    const i=Number(option.value.slice(7));
+    option.text=projectName(i)+" · "+projects[i].length+"개 파일";
+  }
   const values=last?.query||query;
   $("fileNeedle").value=values.find;
   $("fileSub").value=values.replace;
   $("fileReplace").open=fromReplace||!!last?.replace;
   if(last){
-    $("scope").selectedIndex=last.scope;
+    $("scope").value=last.scope;
     $("glob").value=last.glob;
     $("fileFilter").open=last.filter||!!last.glob;
     for(const [id,key] of [["fileCase","exact"],["fileRegex","rx"],["fileWhole","whole"],["fileExt","ext"],["fileBoost","boost"]])
       if($(id))$(id).checked=!!values[key];
   }
   function options() {
+    const scope=$("scope"),i=Number(scope.value.slice(7));
+    const missing=scope.selectedIndex>1?projects[i].filter(row=>!resolveProject(row)).length:0;
+    $("projectNotice")?.remove();
+    if(missing)scope.parentElement.insertAdjacentHTML("afterend",'<div id="projectNotice">'+
+      note("파일 "+missing+"개를 다시 연결해야 검색할 수 있습니다.")+btn("project"+(i+1),"프로젝트 열기","open")+'</div>');
     if(native)$("fileBoost").parentElement.hidden=!$("fileRegex").checked;
     $("fileRoot").textContent=$("scope").selectedIndex===1?
       workspacePath||folderFiles[0]?.webkitRelativePath?.split("/")[0]||"폴더를 선택하세요":"";
@@ -2989,7 +3076,7 @@ async function scanFiles(replacing,id,pane) {
   if(!query.find){$("fileNeedle").focus();throw Error("찾을 내용을 입력하세요.")}
   const sources =
       $("scope").selectedIndex >= 2
-        ? projectSources($("scope").selectedIndex - 2)
+        ? projectSources(Number($("scope").value.slice(7)))
         : $("scope").selectedIndex
           ? folderFiles
           : docs.slice();
@@ -4319,14 +4406,27 @@ function macEvent(p) {
  if(p.op==="diskHistory"){
   const panel=$("diskHistory")
   if(panel){
+    const active=panel.contains(document.activeElement)?document.activeElement:null;
+    const focusLimit=active?.id==="diskLimit",focusSwitch=active?.dataset.op==="toggleDisk";
     panel.paths=p.paths
     panel.innerHTML=recoverySwitch("toggleDisk","최근 파일 기록",p.enabled)+
       (p.enabled?field("목록에 보관할 파일 수",select("diskLimit",["5","10","20","30","50"],String(p.limit||20)))+
        note("이 Mac에 파일 경로를 기록합니다. 끄면 경로 목록이 지워집니다.")+
-       (p.paths.length?p.paths.map((path,i)=>btn("openDisk:"+i,esc(path),"file","pathRow",path)).join("")+
+       (p.paths.length?p.paths.map((path,i)=>{
+         const slash=path.lastIndexOf("/");
+         return btn("openDisk:"+i,"<span>"+esc(path.slice(slash+1))+"<small>"+esc(path.slice(0,slash)||"/")+"</small></span>","file","pathRow",path);
+       }).join("")+
          btn("clearDisk","최근 파일 목록 지우기","","danger"):note("최근 파일이 없습니다.")):
          note("원본 파일의 위치를 기록하지 않습니다."));
-    if($("diskLimit"))$("diskLimit").onchange=e=>native.postMessage({op:"diskLimit",limit:Number(e.target.value)});
+    if($("diskLimit"))$("diskLimit").onchange=e=>{
+      const limit=Number(e.target.value);
+      if(limit<p.paths.length&&!confirm("최근 파일을 "+limit+"개만 남기고 오래된 경로를 목록에서 지울까요? 원본은 유지됩니다.")){
+        e.target.value=String(p.limit||20);
+        return;
+      }
+      native.postMessage({op:"diskLimit",limit});
+    };
+    if(focusSwitch||focusLimit)(focusLimit&&$("diskLimit")||panel.querySelector("button"))?.focus({preventScroll:true});
   }
   return true
  }
@@ -4423,6 +4523,8 @@ function macAction(op) {
 
 let projects = get("projectPanels", [[], [], []]),
   panelIndex = 0;
+const projectNames=get("projectNames",[]);
+const projectName=i=>projectNames[i]||"프로젝트 "+(i+1);
 const projectId = (x) => (x.projectKey ??= crypto.randomUUID());
 function resolveProject(r) {
   return (
@@ -4438,7 +4540,7 @@ function projectSources(i) {
   const all = projects[i].map(resolveProject);
   if (all.includes(undefined))
     throw Error(
-      "프로젝트 " + (i + 1) + "에서 끊긴 참조를 다시 연결하거나 제거하세요.",
+      projectName(i)+"에서 연결이 끊긴 파일을 다시 연결하거나 목록에서 빼세요.",
     );
   return [...new Map(all.map((x) => [x.path || x.file || x, x])).values()];
 }
@@ -4448,22 +4550,23 @@ function projectPanel(i) {
     groups = [...new Set(rows.map((r) => r.group))];
   show(
     "project",
-    "프로젝트 " + (i + 1),
+    esc(projectName(i)),
     '<div class="row">' +
       [1, 2, 3]
         .map((n) => btn("project" + n, "패널 " + n, n === i + 1 ? "check" : ""))
         .join("") +
       "</div>" +
-      note(
-        "참조 이름과 Mac 파일 경로는 이 기기에 평문으로 저장됩니다. 제거해도 파일은 남습니다. 연결이 끊기면 파일을 열고 현재 탭으로 다시 연결하세요.",
-      ) +
+      '<form id="projectTitle"><label for="projectName">프로젝트 이름</label>'+
+      '<input id="projectName" maxlength="28" placeholder="프로젝트 '+(i+1)+'" value="'+esc(projectNames[i]||"")+'"><button type="submit">저장</button></form>'+
+      note(rows.length?"파일 "+rows.length+"개 · 목록에서 빼도 원본은 남습니다.":"함께 검색할 파일을 추가하세요. 서로 다른 폴더의 파일도 묶을 수 있습니다.")+
+      note("이름과 파일 경로는 이 Mac에 암호화 없이 보관합니다.")+
       field(
         "가상 폴더",
         '<input id="projectGroup" maxlength="80" value="기본">',
       ) +
       btn("projectAdd", "현재 탭 추가", "new") +
       btn("projectFolder", "선택한 작업 폴더 전체 추가", "open") +
-      btn("projectSearch", "이 프로젝트에서 찾기", "find") +
+      (rows.length?btn("projectSearch", "이 프로젝트에서 찾기", "find"):"") +
       groups
         .map(
           (g) =>
@@ -4486,6 +4589,16 @@ function projectPanel(i) {
         .join(""),
     "프로젝트와 설정",
   );
+  $("projectTitle").onsubmit=e=>{
+    e.preventDefault();
+    const name=$("projectName").value.trim().replace(/\s+/g," ");
+    if(projects.some((_,j)=>i!==j&&projectName(j)===(name||"프로젝트 "+(i+1))))
+      return toast("다른 패널에서 사용 중인 이름입니다.");
+    projectNames[i]=name;
+    set("projectNames",projectNames);
+    projectPanel(i);
+    $("projectName").focus();
+  };
 }
 function projectAction(k, arg) {
   const rows = projects[panelIndex],
@@ -5568,8 +5681,7 @@ async function go(cmd) {
         break;
       case "projectSearch":
         folder(true);
-        $("scope").selectedIndex = panelIndex + 2;
-        $("scope").dispatchEvent(new Event("change",{bubbles:true}));
+
         break;
       case "projectOpen":
       case "projectAdd":
@@ -6071,7 +6183,9 @@ async function go(cmd) {
       case "clearDisk":
         if(!confirm("최근 파일 목록에서 경로만 지울까요? 원본 파일은 유지됩니다."))break;
         native?.postMessage({op:k});break;
-      case "toggleDisk":native?.postMessage({op:k});break;
+      case "toggleDisk":
+        if($("diskHistory")?.paths?.length&&!confirm("최근 파일 기록을 끄고 경로 목록을 지울까요? 원본은 유지됩니다."))break;
+        native?.postMessage({op:k});break;
       case "restoreOnStart":
         set("restoreOnStart",!get("restoreOnStart",true));
         recovery();break;
@@ -6100,6 +6214,7 @@ async function go(cmd) {
         await clearClosedHistory();
         recovery();break;
       case "recentToggle":
+        if(get("recentEnabled",true)&&recent.length&&!confirm("닫은 탭 기록을 끄고 현재 목록을 지울까요? 원본은 유지됩니다."))break;
         set("recentEnabled",!get("recentEnabled",true));
         if(!get("recentEnabled",true))await clearClosedHistory();
         recovery();break;
@@ -6290,6 +6405,7 @@ async function go(cmd) {
         break;
       case "reveal":
         $("replacebar").hidden = !$("replacebar").hidden;
+        syncTriggers();
         break;
       case "endfind":
         endfind();
@@ -6309,6 +6425,11 @@ async function go(cmd) {
         await nextHit(k === "next" ? 1 : -1);
         break;
       case "one":
+        if(hit<0&&!current.state.selection.main.empty){
+          if(!await search())break;
+          const selected=current.state.selection.main;
+          hit=hits.findIndex(h=>h.from===selected.from&&h.to===selected.to);
+        }
         if (
           hit < 0 ||
           !hits[hit] ||
@@ -6416,7 +6537,7 @@ async function go(cmd) {
           multiDown: addCursorBelow,
           multiAll: selectSelectionMatches,
         })[k](v());
-        col();
+        col(true);
         v().focus();
         break;
       case "col":
@@ -7350,9 +7471,32 @@ async function go(cmd) {
     error(e);
   }
 }
+// Only direct surface controls toggle. Commands, shortcuts and internal refreshes
+// still open/focus their destination, even when the same pane is displayed.
+function syncTriggers(scope=document){
+  for(const button of scope.querySelectorAll(scope===document?"#nav button[data-op],#tools button[data-op],#files>button[data-op],#status button[data-op]":":scope>button[data-op]")){
+    const op=button.dataset.op,find=op==="find"||op==="replace";
+    if(!find&&!["col","outline","language","folder","macro","marks","extras","plugins","recovery","format","tailmenu"].includes(op))continue;
+    const open=find?searchOpen&&((op==="find")===$("replacebar")?.hidden):drawer===(op==="tailmenu"?"tail":op);
+    button.setAttribute("aria-controls",find?"findbar":"drawer");
+    button.setAttribute("aria-expanded",String(open));
+  }
+}
+// Keep the editor focused so CodeMirror does not dismiss suggestions before
+// the toolbar click can decide whether to open or close them.
+document.addEventListener("mousedown", e=>{
+  if(e.button===0&&e.target.closest('#tools [data-op="complete"]'))e.preventDefault();
+});
 document.addEventListener("click", (e) => {
   const b = e.target.closest("button[data-op]");
   if (b) {
+    if(b.matches('#tools [data-op="complete"]')&&completionStatus(v().state)==="active"){
+      closeCompletion(v());v().focus();return;
+    }
+    if(b.matches("#nav button,#tools button,#files>button,#status button")&&b.getAttribute("aria-expanded")==="true"){
+      if(b.getAttribute("aria-controls")==="findbar"){endfind();return}
+      if(b.getAttribute("aria-controls")==="drawer"){closeDrawer();v().focus();return}
+    }
     const pane = b.closest(".pane");
     if (pane) activate(+pane.dataset.pane);
     go(b.dataset.op);
@@ -7428,7 +7572,7 @@ document.addEventListener(
         ",": "settings",
         p: e.shiftKey ? "more" : null,
         w: "close",
-        g: searchOpen ? "next" : "goto",
+        g: searchOpen ? (e.shiftKey?"prev":"next") : "goto",
       }[key];
       if (e.code === "KeyF" && e.altKey) op = "replace";
       if (e.code === "KeyC" && e.altKey) op = "col";
@@ -7454,7 +7598,7 @@ document.addEventListener(
     if (key === "escape" && document.querySelector(".cm-tooltip-autocomplete"))
       return;
     if (key === "escape")
-      op = drawer ? "dismiss" : searchOpen ? "endfind" : null;
+      op = searchOpen&&e.target.closest("#findbar")?"endfind":drawer ? "dismiss" : searchOpen ? "endfind" : null;
     if (op) {
       e.preventDefault();
       go(op);
@@ -7729,9 +7873,13 @@ function rememberClosed(d) {
   const content=saved?.doc??d.state.doc;
   if(content.length>2000000||(!content.length&&/^제목 없음/.test(d.name)))return;
   const item=recordDoc(d);
+  const active=views.find(x=>x.d===d);
+  if(active)item.scroll=active.view.scrollDOM.scrollTop;
   if(saved)Object.assign(item,{text:content.toString(),enc:saved.enc,eol:saved.eol,
     dirty:false,marks:[],cursor:Math.min(content.length,item.cursor),selection:null});
   item.closedAt=Date.now();
+  // Do not include directory, project or discarded text in the history label.
+  delete item.projectKey;
   recent=[item,...recent].slice(0,8);
   recentChanged=true;
 }
@@ -7744,7 +7892,7 @@ function reopenClosed(index=0){
   const item=recent[index];
   if(!item)return toast(get("recentEnabled",true)?"다시 열 수 있는 닫힌 탭이 없습니다.":"저장 및 복구에서 닫은 탭 기록을 켜세요.");
   reopen(item);
-  recent.splice(index,1);
+  recent=recent.filter((_,i)=>i!==index);
   recentChanged=true;
   schedule();
   toast("닫은 탭을 사본으로 열었습니다. 저장할 때 위치를 선택하세요.");
@@ -7768,7 +7916,7 @@ function capture() {
         (d) => !d.page && d !== watching && (!d.changedDuringTail || d.dirty),
       )
       .map(recordDoc),
-    recent,
+    recent:recent.slice(),
   };
   return snap;
 }
@@ -7813,6 +7961,7 @@ function checkpoint(force=false) {
       return true;
     } catch (e) {
       storeError = "복구 공간 부족 또는 접근 제한";
+      refreshRecoveryStamp();
       status();
       return false;
     }
@@ -8111,11 +8260,13 @@ async function deleteRecovery(){
   }finally{locking=false;status();recovery()}
 }
 async function browseRecovery(){
+  const wasLocked=recoveryLocked;
   if(!await unlockRecovery())return;
+  if(wasLocked)recovery();
   await persistChain;
   const latest=await unseal(await readStore("now"),vault);
   const prior=await unseal(await readStore("before"),vault).catch(()=>null);
-  const available=[startupCopy,latest,prior].filter((x,i,a)=>x?.docs?.length&&a.findIndex(v=>v?.time===x.time)===i);
+  const available=[latest,startupCopy,prior].filter((x,i,a)=>x?.docs?.length&&a.findIndex(v=>v?.time===x.time)===i);
   if(!available.length)return toast("복구할 문서가 없습니다.");
   modal("이전 작업 복원",'<section class="detailPage" id="restoreChoices">'+
     field("복구 시점",'<select id="restoreTime">'+available.map((snap,i)=>'<option value="'+i+'">'+(snap===startupCopy?"앱을 열기 전":snap===latest?"최근 보관":"이전 보관")+' · '+new Date(snap.time).toLocaleString("ko-KR")+'</option>').join("")+'</select>')+
@@ -8124,9 +8275,15 @@ async function browseRecovery(){
   (choose.onchange=()=>{
     const rows=available[+choose.value].docs.filter(r=>typeof r?.text==="string"&&typeof r.name==="string"&&Object.hasOwn(langs,r.lang));
     $("restoreChoices").records=rows;
-    $("restoreList").innerHTML=rows.map((r,i)=>btn("openRecovery:"+i,esc(r.name),"file")).join("")||note("열 수 있는 문서가 없습니다.");
+    $("restoreList").innerHTML=rows.map((r,i)=>snapshotButton("openRecovery:"+i,r)).join("")||note("열 수 있는 문서가 없습니다.");
     $("restoreChoices").querySelector(".primary").disabled=!rows.length;
   })();
+}
+function snapshotButton(op,r){
+  const time=r.closedAt?new Date(r.closedAt).toLocaleString("ko-KR",{month:"numeric",day:"numeric",hour:"2-digit",minute:"2-digit",second:"2-digit"}):"";
+  const length=r.text.length<=4096?countGraphemes(r.text).toLocaleString("ko-KR")+"자":"";
+  const detail=[time,length,r.lang].filter(Boolean).join(" · ");
+  return btn(op,'<span>'+esc(r.name)+'<small>'+esc(detail)+'</small></span>',"file","snapshotRow",r.name+" · "+detail);
 }
 function recovery() {
   if (link || window.quireIndependent) return toast("저장 및 복구는 기본 창에서 설정하세요.");
@@ -8144,8 +8301,8 @@ function recovery() {
       (restoreWarning?note(esc(restoreWarning))+recoveredCopies.map((r,i)=>btn("recoverCopy:"+i,esc(r.name)+" · 이전 사본 열기")).join(""):""))+
     part("닫은 탭",recoverySwitch("recentToggle","닫은 탭 기록",get("recentEnabled",true),recoveryLocked)+
       (get("recentEnabled",true)?btn("reopenClosed","최근 닫은 탭 다시 열기 <kbd>⇧⌘T</kbd>","undo","","최근 닫은 탭 다시 열기")+
-      (recent.length?'<details id="closedTabs" '+(open?'open':'')+'><summary>닫은 탭 '+recent.length+'개</summary>'+recent.map((r,i)=>btn("recent:"+i,esc(r.name),"file")).join("")+btn("recentClear","닫은 탭 목록 지우기","","danger")+'</details>':"")+
-      note("최대 8개를 사본으로 엽니다. 기록을 끄면 목록이 지워집니다."):""))+
+      (recent.length?'<details id="closedTabs" '+(open?'open':'')+'><summary>닫은 탭 '+recent.length+'개</summary>'+recent.map((r,i)=>snapshotButton("recent:"+i,r)).join("")+btn("recentClear","닫은 탭 목록 지우기","","danger")+'</details>':"")+
+      note((recent.length?"":"닫은 탭이 없습니다. ")+"최근 8개까지 사본으로 엽니다. 기록을 끄면 목록이 지워집니다."):""))+
     (native?part("최근 파일",'<div id="diskHistory"></div>')+
       part("저장 전 백업",field("이전 파일 보관",select("backupMode",["사용 안 함","최근 1개","버전별 보관"],get("backup","버전별 보관")))+
       btn("systemPanel","백업 위치와 한도","settings")+btn("showBackups","백업 폴더 열기","open")):"")+
@@ -8153,6 +8310,8 @@ function recovery() {
       note("내보낸 파일과 저장 전 백업은 암호화되지 않습니다. 대용량 문서와 추적 중인 로그는 복구 대상에서 제외됩니다."))+
     part("데이터 관리",btn("deleteRecovery","복구 데이터 삭제","del","danger"))+"</div>","세션과 분할");
   refreshRecoveryStamp();
+  const reopenButton=$("recoveryPane").querySelector('[data-op="reopenClosed"]');
+  if(reopenButton)reopenButton.disabled=!recent.length;
   if(focused)$("recoveryPane").querySelector('[data-op="'+focused+'"]')?.focus({preventScroll:true});
   native?.postMessage({op:"diskHistory"});
   if($("backupMode"))$("backupMode").onchange=e=>set("backup",e.target.value);
