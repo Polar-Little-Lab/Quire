@@ -1,3 +1,4 @@
+import {parseCatalog,verifyPackage,acceptResource,requestResource} from "./market.js";
 import { catalog, rows as pluginRows } from "./catalog.js";
 import {checkShortcuts} from "./shortcutCheck.js";
 import {functionList,callContext} from "./signatures.js";
@@ -1875,7 +1876,7 @@ const opName = (o) =>
         ? o.find + " → " + o.replace
         : o.kind === "col"
           ? o.mode + " " + o.value
-          : { trim: "행 끝 정리", sort: "행 정렬", unique: "중복 제거" }[
+          : { pretty:"JSON 정렬", compact:"JSON 압축", trim: "행 끝 정리", sort: "행 정렬", unique: "중복 제거" }[
               o.kind
             ];
 async function play(list, times = 1) {
@@ -2111,6 +2112,55 @@ function un64(s) {
   return Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
 }
 const saves = new Map();
+const codeLanguages = ["JavaScript","TypeScript","Java","HTML","CSS","SQL"];
+let formatterSource;
+async function formatDocument(auto=false) {
+  const d=current, lang=d.lang, rev=d.rev;
+  if(d.lock || d.page || d===watching || d===linkedDoc)throw Error("일반 편집 탭에서 정렬하세요.");
+  const selection=d.state.selection.main;
+  const {from,to}=auto || selection.empty ? {from:0,to:doc().length} : selection;
+  if(to-from>200000)throw Error("코드 정렬은 20만 자까지 지원합니다.");
+  const source=d.state.sliceDoc(from,to);
+  let insert;
+  if(lang==="JSON") insert=formatJSON(source,false);
+  else if(lang==="XML") insert=prettyXML(source);
+  else {
+    if(!codeLanguages.includes(lang)) throw Error("언어 메뉴에서 정렬할 언어를 선택하세요.");
+    formatterSource ??= await requestResource(native,"formatter");
+    const url=URL.createObjectURL(new Blob([formatterSource],{type:"text/javascript"}));
+    try {
+      insert=await new Promise((resolve,reject)=>{
+        const worker=new Worker(url);
+        const finish=(err,text)=>{
+          worker.terminate();
+          clearTimeout(timer);
+          if(err)reject(Error(err)); else resolve(text);
+        };
+        const timer=setTimeout(()=>finish("코드 정렬 시간 초과"),8000);
+        worker.onerror=()=>finish("포맷터를 실행하지 못했습니다.");
+        worker.onmessage=({data})=>finish(data.error,data.text);
+        worker.postMessage({source,lang,dialect:get("sqlDialect","sql")});
+      });
+    } finally { URL.revokeObjectURL(url); }
+  }
+  if(d!==current || rev!==d.rev || lang!==d.lang || d.state.selection.main!==selection)
+    throw Error("편집 위치나 문서가 변경되어 정렬을 중지했습니다.");
+  if(typeof insert!=="string" || (source.trim() && !insert.trim())) throw Error("정렬 결과를 확인하세요.");
+  if(source!==insert) {
+    change({from,to,insert});
+    if(lang==="JSON")recordOp({kind:"pretty"});
+  }
+}
+async function saveFormatted(as=false) {
+  const target=current;
+  if(get("autoFormat",false) && [...codeLanguages,"JSON"].includes(target.lang) &&
+      !target.page && !target.lock && target!==watching && target!==linkedDoc) {
+    try { await formatDocument(true); }
+    catch(e){throw Error("저장 중단 · "+e.message+" · 편집 도구에서 정렬 없이 저장할 수 있습니다.");}
+    if(target!==current)throw Error("활성 문서가 변경되었습니다.");
+  }
+  return save(as);
+}
 function save(as = false, copy = false) {
   if (link && current === linkedDoc)
     return link.save(as, current.enc, current.eol, copy);
@@ -2178,6 +2228,7 @@ function replaceDisk(d, f) {
 }
 const waiting = [];
 window.quireReceive = (p) => {
+  if (p.op === "resource") return acceptResource(p);
   if (!sessionReady) {
     waiting.push(p);
     return;
@@ -2914,21 +2965,66 @@ let installed = [],
   toolFolder = false;
 for (const p of get("extensions", [])) {
   try {
-    installed.push({ ...validatePlugin(p), disabled: p.disabled === true });
+    const item = { ...validatePlugin(p), disabled: p.disabled === true };
+    installed.push(item);
+    if(p.previous) item.previous = validatePlugin(p.previous);
   } catch {}
 }
 const savePlugins = () => set("extensions", installed);
+let remote = [], syncingCatalog = false, marketChecked = false;
+try { remote = parseCatalog(get("marketCatalog", null)); } catch {}
+const listings = () => [...catalog, ...remote];
+function redrawMarket() {
+  const currentTab = $("market")?.querySelector("[aria-pressed=true]");
+  if (currentTab) pluginPane(currentTab.dataset.tab, $("extQuery").value);
+}
+async function refreshCatalog() {
+  if (syncingCatalog) return;
+  syncingCatalog = true;
+  const button = $("refreshCatalog");
+  if(button) button.textContent = "GitHub 연결 중…";
+  try {
+    const data = JSON.parse(await requestResource(native, "catalog"));
+    remote = parseCatalog(data);
+    set("marketCatalog", data);
+    set("catalogDate", Date.now());
+    redrawMarket();
+    toast("GitHub 확장 " + remote.length + "개 확인");
+  } finally {
+    syncingCatalog = false;
+    if(button) button.textContent = "GitHub 목록 새로고침";
+  }
+}
+async function installListing(entry) {
+  if (!entry.revision) return installPlugin(entry.item);
+  const {revision,item} = entry;
+  toast("확장 파일 확인 중…");
+  const data = await requestResource(native,"package",{id:item.id,revision});
+  if(!remote.includes(entry) || !$("market")) throw Error("목록이 변경되었습니다. 다시 선택하세요.");
+  const verified = await verifyPackage(entry,un64(data));
+  if(remote.includes(entry) && $("market")) installPlugin(verified);
+}
+function rollbackPlugin(i) {
+  const old = installed[i], previous = validatePlugin(old.previous);
+  if(old.id !== previous.id || old.author !== previous.author || !newer(old.version, previous.version))
+    throw Error("이전 버전 정보가 일치하지 않습니다.");
+  if(!confirm(old.name + " · " + previous.version + " 버전으로 복원할까요?"))return;
+  installed[i] = {...previous,disabled:old.disabled};
+  savePlugins();
+  redrawMarket();
+}
 function pluginPane(tab = "browse", query = "") {
   const paused = get("noPlugins", false);
   const tabs = [
     ["browse", "탐색"], ["installed", "설치됨 " + installed.length],
-    ["updates", "업데이트 " + pluginRows(installed, "updates", "").length],
+    ["updates", "업데이트 " + pluginRows(installed, "updates", "", listings()).length],
   ];
   show("plugins", "확장 관리", `
     <div id="market">
       <input id="extQuery" type="search" aria-label="확장 검색" placeholder="이름, 설명, 작성자 검색">
       <div class="extTabs">${tabs.map(([key, label]) =>
         `<button aria-pressed="${tab === key}" data-tab="${key}">${label}</button>`).join("")}</div>
+      ${native ? '<button id="refreshCatalog" data-op="refreshCatalog">GitHub 목록 새로고침</button>' : ""}
       <div class="extTools">
         ${btn("installPlugin", "파일에서 설치", "open", "", "JSON 파일에서 설치 · 업데이트")}
         ${native ? btn("pluginFolder", "", "panel", "", "확장 폴더 열기") : ""}
@@ -2939,18 +3035,22 @@ function pluginPane(tab = "browse", query = "") {
       <div id="extList" aria-live="polite"></div>
     </div>`, "확장과 실행");
   const search = $("extQuery");
+  if(native && tab==="browse" && !syncingCatalog && Date.now()-get("catalogDate",0)>3600000 && !marketChecked) {
+    marketChecked=true;
+    refreshCatalog().catch(error);
+  }
   search.value = query;
   for (const button of $("market").querySelectorAll("[data-tab]"))
     button.onclick = () => pluginPane(button.dataset.tab, search.value);
   function render() {
-    const items = pluginRows(installed, tab, search.value);
-    const hint = tab === "updates" ? "앱에 포함된 버전과 비교합니다. 외부 확장은 파일에서 설치로 업데이트하세요."
-      : tab === "browse" ? "Quire에 포함된 확장 · 오프라인 설치" : "실행 전 변경 내용을 미리 볼 수 있습니다.";
+    const items = pluginRows(installed, tab, search.value, listings());
+    const hint = tab === "updates" ? "내장 및 GitHub 확장을 비교합니다. 직접 받은 파일은 파일에서 설치로 업데이트하세요."
+      : tab === "browse" ? ("내장 " + catalog.length + "개 · GitHub " + remote.length + "개" + (remote.length ? " · " + new Date(get("catalogDate",0)).toLocaleDateString("ko-KR") : "")) : "실행 전 변경 내용을 미리 볼 수 있습니다.";
     $("extList").innerHTML = `<div class="extHint">${hint}</div>` +
       (items.map(({item, icon: glyph, description, local, index, update}) => {
         const actions = [];
         if (!local || update)
-          actions.push(btn("catalogInstall:" + catalog.findIndex(c => c.item.id === item.id),
+          actions.push(btn("catalogInstall:" + listings().findIndex(c => c.item.id === item.id),
             update ? "업데이트" : "설치", "", "extPrimary"));
         if (local && !local.disabled && !paused)
           actions.push(btn("runPlugin:" + index, "변경 미리보기", "play"));
@@ -2959,6 +3059,8 @@ function pluginPane(tab = "browse", query = "") {
             btn("deletePlugin:" + index, "", "del", "", "삭제"));
         else if (local && !actions.length)
           actions.push(btn("managePlugins", "설치됨 · 관리"));
+        if (tab === "installed" && local.previous)
+          actions.push(btn("rollbackPlugin:" + index, "이전 버전 복원", "undo"));
         return `<article><span class="extIcon">${icon(glyph)}</span><div>
           <strong>${esc(item.name)}</strong>
           <small>${esc(item.author)} · ${update ? esc(local.version) + " → " : ""}${esc(item.version)}${local?.disabled ? " · 꺼짐" : ""}</small>
@@ -2999,7 +3101,7 @@ function installPlugin(raw) {
     return;
   installed = installed
     .filter((x) => x.id !== item.id)
-    .concat({ ...item, disabled: old?.disabled || false });
+    .concat({ ...item, disabled: old?.disabled || false, previous:old && validatePlugin(old) });
   savePlugins();
   pluginPane("installed");
 }
@@ -3015,7 +3117,7 @@ async function previewPlugin(item) {
   if (text.length > 2000000) throw Error("200만 자 이하로 선택하세요.");
   const { result } = await run({ text, ops: item.steps });
   if (current !== d || d.rev !== rev) throw Error("문서가 변경되었습니다.");
-  pluginResult = { d, rev, from, to, insert: result };
+  pluginResult = { d, rev, from, to, insert: result, steps:item.steps };
   modal(
     esc(item.name),
     '<div class="inside">' +
@@ -3223,13 +3325,13 @@ function handleTabs(op) {
   } else if (current.id !== result.id) switchTo(byID(result.id));
 }
 let queueSave = [];
-function saveFollowing() {
+async function saveFollowing() {
   const d = queueSave.shift();
   if (!d) return;
   if (!docs.includes(d) || !d.dirty) return saveFollowing();
   switchTo(d);
   try {
-    if (save() === false) {
+    if (await saveFormatted() === false) {
       queueSave = [];
       return;
     }
@@ -4175,6 +4277,7 @@ function settingsMenu() {
     ["external", "Mac 도구 및 실행"],
     ["direction", "쓰기 방향 전환"],
     ["extras", "편집 도구"],
+    ["formatCode", "코드 정렬", "⇧⌥F"],
     ["transforms", "문자 변환과 행 정렬"],
     ["settings", "설정", "⌘,"],
     ["help", "가이드 · FAQ"],
@@ -5270,7 +5373,7 @@ async function go(cmd) {
         break;
       case "save":
       case "saveas":
-        save(k === "saveas");
+        await saveFormatted(k === "saveas");
         break;
       case "tab":
         switchTo(d);
@@ -5836,25 +5939,31 @@ async function go(cmd) {
         pluginPane("installed");
         break;
       case "catalogInstall":
-        installPlugin(catalog[+arg].item);
+        await installListing(listings()[+arg]);
+        break;
+      case "rollbackPlugin":
+        rollbackPlugin(+arg);
+        break;
+      case "refreshCatalog":
+        await refreshCatalog();
         break;
       case "installPlugin":
         $("pluginFile").click();
         break;
       case "safeStart":
         set("noPlugins", !get("noPlugins", false));
-        pluginPane($("market").querySelector("[aria-pressed=true]").dataset.tab, $("extQuery").value);
+        redrawMarket();
         break;
       case "togglePlugin":
         installed[arg].disabled = !installed[arg].disabled;
         savePlugins();
-        pluginPane($("market").querySelector("[aria-pressed=true]").dataset.tab, $("extQuery").value);
+        redrawMarket();
         break;
       case "deletePlugin":
         if (confirm("확장을 삭제할까요?")) {
           installed.splice(+arg, 1);
           savePlugins();
-          pluginPane($("market").querySelector("[aria-pressed=true]").dataset.tab, $("extQuery").value);
+          redrawMarket();
         }
         break;
       case "runPlugin":
@@ -5865,6 +5974,7 @@ async function go(cmd) {
         if (!x || current !== x.d || x.rev !== current.rev)
           throw Error("문서가 변경되었습니다. 다시 실행하세요.");
         change({ from: x.from, to: x.to, insert: x.insert });
+        for (const step of x.steps || []) recordOp(step);
         pluginResult = null;
         hide();
         break;
@@ -6230,10 +6340,26 @@ async function go(cmd) {
         recordOp({kind:"transform",id:arg});v().focus();
         break;
       }
+      case "formatCode":
+        await formatDocument();
+        v().focus();
+        break;
+      case "plainSave":
+        save();
+        break;
+      case "autoFormat":
+        set("autoFormat",!get("autoFormat",false));
+        go("extras");
+        break;
       case "extras":
         show(
           "extras",
           "내장 편집 도구",
+          btn("formatCode","코드 정렬 · ⇧⌥F","code") +
+          btn("autoFormat","저장 시 정렬 · "+(get("autoFormat",false)?"켜짐":"꺼짐"),"settings") +
+          btn("plainSave","정렬 없이 저장","save") +
+          field("SQL 방언",select("sqlDialect",["sql","mysql","mariadb","postgresql","plsql","transactsql","sqlite"],get("sqlDialect","sql"))) +
+          note("JavaScript, TypeScript, Java, HTML, CSS, SQL, JSON · 최대 20만 자. 저장 시에는 전체 문서를 정렬합니다.") +
           btn("transforms", "문자 변환과 행 정렬", "code") +
             btn("compare", "두 문서 비교", "compare") +
             btn("pretty", "JSON 정렬", "json") +
@@ -6244,6 +6370,7 @@ async function go(cmd) {
             ),
           "도구와 FAQ",
         );
+        $("sqlDialect").onchange=e=>set("sqlDialect",e.target.value);
         break;
       case "togglePreview":
         if (supportsPreview(current)) {
@@ -6281,6 +6408,7 @@ async function go(cmd) {
           to,
           insert: k === "xml" ? prettyXML(s) : formatJSON(s, k === "compact"),
         });
+        if(k!=="xml")recordOp({kind:k});
         break;
       }
     }
@@ -6349,6 +6477,9 @@ document.addEventListener(
         if(m&&!record)play(m.ops).catch(error)
       }else if(Object.hasOwn(bindable(),customOp))go(customOp);
       return;
+    }
+    if(e.altKey && e.shiftKey && !mod && e.code==="KeyF" && e.target.closest(".cm-content")){
+      e.preventDefault();e.stopPropagation();go("formatCode");return;
     }
     let op;
     if (mod) {

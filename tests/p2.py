@@ -2,7 +2,7 @@ exec(open('tests/ui.py').read().split("# START_DEMO")[0])
 def menu(n):click("more");click('menu:'+n)
 ed=p.locator(".cm-content").first
 ed.fill("hello   \nhello\n\nworld")
-menu('plugins');click('examplePlugin');click('runPlugin:0')
+menu('plugins');click('catalogInstall:0');click('runPlugin:0')
 p.locator('#modal .output').last.wait_for()
 assert text().count('hello')==2
 click('commitPlugin')

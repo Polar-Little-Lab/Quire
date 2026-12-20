@@ -13,8 +13,8 @@ export const catalog = [
   [tool("lines", "쉼표 목록 펼치기", [replace(",[ \\t]*", "\n")]), "replace", "쉼표마다 줄을 나눕니다. 따옴표 안도 포함합니다."],
 ].map(([item, icon, description]) => ({ item: validatePlugin(item), icon, description }));
 
-export function rows(installed, tab, query) {
-  const source = tab === "installed" ? installed.map(item => ({item, icon:"plugins", description:""})) : catalog;
+export function rows(installed, tab, query, available = catalog) {
+  const source = tab === "installed" ? installed.map(item => ({item, icon:"plugins", description:""})) : available;
   return source.map(entry => {
     const index = installed.findIndex(x => x.id === entry.item.id);
     const local = installed[index];

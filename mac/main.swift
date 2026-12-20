@@ -374,6 +374,64 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMess
         }
     }
     private var runningTool:Process?
+    // The editor can only request our index, a versioned package or the local worker.
+    private func resource(_ p: [String:Any]) {
+        guard let ticket = p["ticket"] as? Int, let kind = p["resource"] as? String else { return }
+        Task { @MainActor in
+            do {
+                let repo = "Polar-Little-Lab/Quire-Extensions"
+                func fetch(_ location: String, limit: Int) async throws -> Data {
+                    guard let target = URL(string: location) else { throw FileIssue.unreadable }
+                    var request = URLRequest(url: target, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 10)
+                    request.httpShouldHandleCookies = false
+                    let (stream, response) = try await URLSession.shared.bytes(for: request)
+                    guard let http = response as? HTTPURLResponse, http.statusCode == 200,
+                          http.expectedContentLength <= Int64(limit),
+                          http.url?.scheme == "https",
+                          ["api.github.com","raw.githubusercontent.com","github.com","release-assets.githubusercontent.com","objects.githubusercontent.com"].contains(http.url?.host ?? "")
+                    else { throw FileIssue.unreadable }
+                    var data = Data()
+                    for try await byte in stream {
+                        guard data.count < limit else { throw FileIssue.unreadable }
+                        data.append(byte)
+                    }
+                    return data
+                }
+                let result: String
+                switch kind {
+                case "catalog":
+                    let response = try await fetch("https://api.github.com/repos/\(repo)/commits/catalog", limit: 524288)
+                    guard let root = try JSONSerialization.jsonObject(with: response) as? [String:Any],
+                          let sha = root["sha"] as? String, sha.range(of: "^[0-9a-f]{40}$",options:.regularExpression) != nil,
+                          let info = root["commit"] as? [String:Any],
+                          let signature = info["verification"] as? [String:Any],
+                          signature["verified"] as? Bool == true,
+                          let author = root["author"] as? [String:Any], author["login"] as? String == "github-actions[bot]"
+                    else {
+                        send(["op":"resource","ticket":ticket,"error":"GitHub 서명 또는 게시자 확인에 실패했습니다."])
+                        return
+                    }
+                    let data = try await fetch("https://raw.githubusercontent.com/\(repo)/\(sha)/catalog.json", limit: 262144)
+                    result = String(decoding:data,as:UTF8.self)
+                case "package":
+                    guard let revision = p["revision"] as? String, revision.count == 40,
+                          revision.range(of:"^[0-9a-f]{40}$",options:.regularExpression) != nil,
+                          let id = p["id"] as? String, id.count <= 63,
+                          id.range(of:"^community[.][a-z][a-z0-9.-]*\\z",options:.regularExpression) != nil
+                    else { throw FileIssue.unreadable }
+                    let bytes = try await fetch("https://github.com/\(repo)/releases/download/catalog-\(revision)/\(id).json", limit:131072)
+                    result = bytes.base64EncodedString()
+                case "formatter":
+                    guard let file = Bundle.main.url(forResource:"Formatter",withExtension:"js") else { throw FileIssue.unreadable }
+                    result = try String(contentsOf:file,encoding:.utf8)
+                default: return
+                }
+                send(["op":"resource","ticket":ticket,"data":result])
+            } catch {
+                send(["op":"resource","ticket":ticket,"error":kind == "formatter" ? "포맷터를 열 수 없습니다." : "GitHub 연결 실패 · 기존 확장과 저장된 목록을 유지합니다."])
+            }
+        }
+    }
     private var previousFrame:NSRect?
     private func nativeTool(_ op:String,_ p:[String:Any]) {
         let token=p["token"] as? String ?? ""
@@ -635,6 +693,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMess
     func userContentController(_ userContentController:WKUserContentController,didReceive message:WKScriptMessage) {
         guard message.frameInfo.isMainFrame,let p=message.body as? [String:Any],let op=p["op"] as? String else {return}
         switch op {
+        case "resource": if message.webView === web { resource(p) }
         case "open":
             let panel=NSOpenPanel();panel.allowsMultipleSelection=true;panel.directoryURL=userFolder("startFolder")
             if panel.runModal() == .OK {panel.urls.forEach(openURL)}

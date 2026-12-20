@@ -44,6 +44,7 @@ const script = await bundle("src/main.js", {
   WORKER_SOURCE: JSON.stringify(await bundle("src/worker.js")),
 });
 fs.mkdirSync("dist", { recursive: true });
+fs.writeFileSync("dist/Formatter.js",await bundle("src/formatterWorker.js"));
 let notices = "";
 for (let name of Object.keys(
   JSON.parse(fs.readFileSync("package-lock.json")).packages,
