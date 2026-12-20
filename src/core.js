@@ -71,6 +71,7 @@ export function macro(text, ops) {
       if(!command)throw Error("매크로 변환 명령이 없습니다.")
       out=command[2](out)
     }
+    else if (o.kind === "pretty" || o.kind === "compact") out = formatJSON(out, o.kind === "compact");
     else if (o.kind === "trim") out = out.replace(/[ \t]+$/gm, "");
     else if (o.kind === "sort") out = out.split("\n").sort().join("\n");
     else if (o.kind === "unique")

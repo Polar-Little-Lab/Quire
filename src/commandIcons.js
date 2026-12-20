@@ -158,6 +158,7 @@ export const commandIcons = {
   "plugins": Puzzle,
   "external": Terminal,
   "direction": ArrowLeftRight,
+  "formatCode": AlignLeft,
   "extras": PencilRuler,
   "transforms": ArrowDownAZ,
   "settings": Settings2,

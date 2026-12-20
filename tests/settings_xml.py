@@ -5,8 +5,8 @@ def upload(id,data):
  p.wait_for_timeout(220)
 menu("language");click("userLang")
 xml="""<NotepadPlus><UserLang name="Grove" ext="gv"><Settings><Global caseIgnored="yes"/></Settings><KeywordLists>
-<Keywords name="Keywords1">BEGIN END</Keywords><Keywords name="Comments">00// 01 02 03 04</Keywords>
-<Keywords name="Operators1">=&gt; /</Keywords><Keywords name="Delimiters">00[ 01 02]</Keywords>
+<Keywords name="Keywords1">BEGIN END</Keywords><Keywords name="Comments">00// 01 02 03/* 04*/</Keywords>
+<Keywords name="Operators1">=&gt; /</Keywords><Keywords name="Delimiters">00[ 01 02] 03« 04 05»</Keywords>
 <Keywords name="Folders in code1, open">BEGIN</Keywords><Keywords name="Folders in code1, close">END</Keywords>
 </KeywordLists></UserLang></NotepadPlus>"""
 upload("langXML",xml)
@@ -16,6 +16,7 @@ with p.expect_download() as download:click("exportLang")
 data=download.value.path().read_text()
 upload("langXML",data)
 assert p.input_value("#langoperators")=="=> /" and p.input_value("#langopen")=="["
+assert p.input_value("#langblockOpen")=="/*" and p.input_value("#langblockClose")=="*/" and p.input_value("#langExtra")=="« »"
 click("saveLang")
 p.locator(".cm-content").first.fill("begin\n[abc] => 42\nEND")
 p.wait_for_selector(".cm-foldGutter .cm-gutterElement span[title='Fold line']")

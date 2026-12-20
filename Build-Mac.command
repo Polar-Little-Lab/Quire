@@ -16,6 +16,7 @@ xcrun lipo -create build/Quire-arm64 build/Quire-x86_64 -output "$app/Contents/M
 xcrun lipo "$app/Contents/MacOS/Quire" -verify_arch arm64 x86_64
 cp mac/Info.plist "$app/Contents/Info.plist"
 cp dist/Quire.html dist/Notices.txt "$app/Contents/Resources/"
+cp dist/Formatter.js "$app/Contents/Resources/"
 plutil -lint "$app/Contents/Info.plist"
 codesign --force --sign - "$app"
 codesign --verify --strict "$app"

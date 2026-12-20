@@ -1,8 +1,13 @@
-## Quire 1.0.0-rc.4
+## Quire 1.0.0-rc.5
 
 macOS 14 이상에서 Apple Silicon과 Intel을 모두 지원합니다. ZIP을 풀어 Quire.app을 응용 프로그램으로 옮기세요. ZIP과 SHA256SUMS.txt를 같은 폴더에 두고 터미널에서 `shasum -a 256 -c SHA256SUMS.txt`를 실행하면 파일을 확인할 수 있습니다.
 
 ### 달라진 점
+
+- 사용자 언어의 블록 주석과 추가 문자열 경계, 정규식의 POSIX 문자 클래스 일부를 지원합니다. JSON 정렬·압축과 확장 변환을 매크로로 기록할 수 있습니다.
+
+- 북극곰 아이콘과 GitHub 확장 탐색, 설치, 이전 버전 복원을 추가했습니다.
+- 편집 도구에서 Java, JavaScript, TypeScript, HTML, CSS, SQL 정렬과 저장 시 정렬을 지원합니다. 기본 설정은 꺼짐입니다.
 
 - 자동 완성의 글꼴과 강조색을 조정했습니다. Markdown과 JSON은 원문 옆에서 미리 볼 수 있습니다. 설정에서 자동 표시를 끌 수 있습니다.
 
