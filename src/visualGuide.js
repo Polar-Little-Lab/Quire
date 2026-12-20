@@ -36,16 +36,29 @@ export function illustratedPath(page) {
   const [title,items]=paths[page];
   return `<details class="guidePath"><summary>${title} · 화면으로 보기</summary>${steps(items)}</details>`;
 }
-export function multiGuide(shortcutLink) {
-  return '<p class="guideIntro">원하는 위치마다 ⌘를 누른 채 클릭한 뒤 입력하세요. 같은 글자를 찾아 바꾸려면 아래 예시를 따라가세요.</p>'+shortcutLink+
+export function cursorGuide(shortcutLink) {
+  return '<p class="guideIntro">서로 다른 위치에 커서를 놓으면 한 번에 입력하거나 지울 수 있어요. 줄마다 길이가 달라도 괜찮아요.</p>'+shortcutLink+
+    '<h4>세 줄 끝에 등호 넣기</h4>'+
+    steps([
+      ["cursorStart", "첫 줄의 id 바로 뒤를 클릭하세요. 빨간 테두리 안의 세로선이 커서예요."],
+      ["cursorAdd", "⌘를 누른 채 두 번째 줄의 user_name 뒤와 세 번째 줄의 email 뒤를 차례로 클릭하세요."],
+      ["cursorCount", "창 아래에 ‘커서 3개’가 보이면 ⌘에서 손을 떼세요."],
+      ["cursorInput", "스페이스, 등호(=), 스페이스를 한 번씩 누르세요. 세 줄 끝에 동시에 입력됩니다."],
+      ["cursorEnd", "Esc를 누르면 커서 하나만 남아요. 자동 완성이나 패널이 먼저 닫히면 Esc를 한 번 더 누르세요."],
+    ])+
+    '<p class="note">커서가 여러 개일 때 ← 또는 →를 누르면 함께 이동합니다. 같은 열에 커서를 더하려면 ⌥⌘↑ 또는 ⌥⌘↓를 누르세요.</p>';
+}
+export function changeGuide(shortcutLink) {
+  return '<p class="guideIntro">같은 문자열을 찾아 한꺼번에 바꾸거나 원하는 항목만 골라 바꿀 수 있어요.</p>'+shortcutLink+
     '<h4>세 곳의 USER를 CUSTOMER로 바꾸기</h4>'+
     steps([
-      ["first", "문서에서 USER_ID의 USER만 드래그해 선택하세요. 밑줄은 빼세요."],
+      ["first", "USER_ID에서 USER만 드래그해 선택하세요. 밑줄은 빼세요."],
       more,
-      ["multiSelect", "‘다중 선택 옵션’을 검색하고 빨간 테두리 안의 결과를 누르세요."],
+      ["multiSelect", "‘다중 선택 옵션’을 검색하고 결과를 누르세요."],
       ["all", "‘단어 단위’를 끄고 ‘모두 선택’을 누르세요. 대소문자까지 같아야 한다면 ‘대소문자 구분’을 먼저 켜세요."],
-      ["selection", "바꿀 부분만 선택되었는지 확인하세요. 하단에 ‘커서 3개’가 보이면 CUSTOMER를 한 번만 입력하세요."],
+      ["selection", "세 줄 모두 USER만 선택됐는지 확인하세요. 파란색으로 표시된 부분만 바뀝니다."],
+      ["replaced", "CUSTOMER를 한 번 입력하세요. 밑줄과 그 뒤의 글자는 그대로 남습니다. ⌘Z로 함께 되돌릴 수 있어요."],
     ])+
-    '<p class="note">결과는 CUSTOMER_ID, CUSTOMER_NAME, CUSTOMER_EMAIL입니다. ⌘Z로 한 번에 되돌릴 수 있어요.</p>'+
-    '<p class="note">일치하는 곳이 1,000개를 넘으면 단축키 대신 이 메뉴를 사용하세요. 최대 10,000곳까지 선택할 수 있습니다.</p>';
+    '<h4>일부만 바꾸려면?</h4><p class="note">첫 내용을 선택하고 ⌘D로 다음 항목을 하나씩 추가한 뒤 입력하세요. 모두 선택하려면 처음 한 곳만 선택한 상태에서 ⇧⌘L을 누르세요. 1,000곳을 넘으면 위 메뉴에서 최대 10,000곳까지 선택할 수 있어요.</p>'+
+    '<h4>규칙으로 바꾸려면?</h4><p class="note">⌥⌘F로 바꾸기를 열고 정규식을 켜세요. 찾을 패턴과 바꿀 내용을 입력하고 범위를 확인한 뒤 ‘모두 바꾸기’를 누르세요.</p>';
 }

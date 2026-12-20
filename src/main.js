@@ -123,7 +123,7 @@ import {
 import { encode, decode, encodings, ends } from "./codec.js";
 import { apply, formatJSON } from "./core.js";
 import { regexGuide } from "./regexGuide.js";
-import { illustratedPath, multiGuide } from "./visualGuide.js";
+import { illustratedPath, cursorGuide, changeGuide } from "./visualGuide.js";
 import { guide, shortcutGroups } from "./guide.js";
 import { commandIcons } from "./commandIcons.js";
 const icons = {
@@ -1608,6 +1608,8 @@ function shortcutTable(rowsByGroup) {
 
 const relatedGuides = {
   "열 편집": ["다중 커서"],
+  "다중 커서": ["다중 변경", "열 편집"],
+  "다중 변경": ["다중 커서", "정규식 기준"],
   "프로젝트와 설정": ["파일과 검색", "반복 작업"],
   "파일과 검색": ["정규식 기준", "대용량과 로그", "세션과 분할"],
   "반복 작업": ["열 편집"],
@@ -1622,7 +1624,8 @@ function help(page="기본과 단축키", query="") {
   const title=n=>n==="정규식 기준"?"정규식 가이드":n
   const links=[first,...Object.keys(guide).filter(n=>n!==first)].map(n=>
     btn("help:"+n,title(n),"book",n===page?"chosen":"")).join("")
-  const body=page==="다중 커서" ? multiGuide(btn("multiKeys","다중 커서 단축키 보기","cmd","guideJump")) :
+  const body=page==="다중 커서" ? cursorGuide(btn("multiKeys","다중 커서 단축키 보기","cmd","guideJump")) :
+    page==="다중 변경" ? changeGuide(btn("changeKeys","다중 변경 단축키 보기","cmd","guideJump")) :
     (page===first ? shortcutGuide() : illustratedPath(page)) +
     (page==="정규식 기준" ? regexGuide() : guide[page].map(([t,b])=>"<h4>"+esc(t)+"</h4>"+note(esc(b))).join(""))
   const related=relatedGuides[page]
@@ -5524,6 +5527,9 @@ async function go(cmd) {
       case "more":
         settingsMenu();
         break;
+      case "changeKeys":
+        help("기본과 단축키","다중 변경");
+        break;
       case "multiKeys":
         help("기본과 단축키","다중 커서");
         break;
@@ -5898,7 +5904,7 @@ async function go(cmd) {
             btn("multi:next", "다음 선택 추가") +
             btn("multi:skip", "현재 건너뛰기") +
             btn("multi:remove", "마지막 선택 해제"),
-          "다중 커서",
+          "다중 변경",
         );
         break;
       case "multi":
