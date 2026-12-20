@@ -1,7 +1,7 @@
 // Fixed guide content, never interpolated with a document or search string.
 export function regexGuide() {
-  const table = (caption, heads, rows) =>
-    '<table class="syntaxTable"><caption>' +
+  const table = (caption, heads, rows, extraClass = "") =>
+    '<table class="syntaxTable' + extraClass + '"><caption>' +
     caption +
     "</caption><thead><tr>" +
     heads.map((h) => '<th scope="col">' + h + "</th>").join("") +
@@ -74,16 +74,25 @@ export function regexGuide() {
       [
         [
           "기본",
-          "JavaScript 정규식으로 모든 일치를 찾습니다. 유니코드를 처리하고 줄마다 ^와 $를 적용합니다. 없는 그룹 번호로 바꾸면 오류가 납니다.",
+          "숫자, 날짜, 단어처럼 규칙이 있는 내용을 찾을 때 씁니다. ^와 $는 각 줄의 시작과 끝입니다. 바꾸기에는 실제로 묶은 괄호 번호만 쓰세요.",
         ],
         ["Aa", "끄면 영문 대소문자를 구분하지 않습니다."],
         ["(?s)", "점이 줄바꿈에도 일치합니다."],
         [
-          "Boost",
-          "Mac 기본 창에서 중첩 괄호 등 재귀식에 사용합니다. 일반 문서와 폴더 검색에서 사용할 수 있습니다.",
+          "고급 정규식",
+          "괄호 안에 또 괄호가 있을 때처럼 같은 규칙이 반복되는 구조를 찾습니다. Mac 앱의 기본 창에서 정규식을 켠 뒤 선택하세요.",
         ],
       ],
     ) +
+    table(
+      "괄호 안에 괄호가 있을 때 · A(a(b)c)D",
+      ["검색 방식", "찾기 패턴", "찾은 내용"],
+      [
+        ["기본 정규식", "<code>[(][^()]*[)]</code>", "<code>(b)</code> · 안쪽 괄호"],
+        ["고급 정규식", "<code>\\((?:[^()]++|(?R))*\\)</code>", "<code>(a(b)c)</code> · 바깥 괄호까지"],
+      ], " regexComparison",
+    ) +
+    '<details class="regexDetails"><summary>검색 방식 자세히 보기</summary><p class="guideIntro">기본 정규식은 JavaScript 문법을 사용합니다. 고급 정규식은 Notepad++에서도 쓰는 Boost.Regex를 사용하며 일부 문법과 바꾸기 결과가 다를 수 있습니다. 대용량 파일의 전체 검색은 기본 방식으로 한 줄씩 처리합니다.</p></details>' +
     table(
       "Notepad++ 호환 예시",
       ["패턴", "용도"],
@@ -95,9 +104,8 @@ export function regexGuide() {
         ["(?'key'[a-z]+)\\k'key'", "영문 소문자 그룹의 값을 다시 참조"],
         [
           "tx=\\K\\d+",
-          "tx= 뒤 숫자만 선택합니다. 기본 엔진에서는 단순 접두사 1회만 지원합니다.",
+          "tx= 뒤 숫자만 선택합니다. 기본 정규식에서는 단순한 접두사 뒤에 한 번만 쓸 수 있습니다.",
         ],
-        ["\\((?:[^()]++|(?R))*\\)", "Boost를 켜면 (a(b)c) 전체를 찾습니다."],
       ],
     ) +
     '<p class="guideIntro">일반 검색은 3초 또는 30,000건을 넘으면 중단됩니다. 범위를 줄이거나 패턴을 단순하게 바꿔 보세요.</p>'

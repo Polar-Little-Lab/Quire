@@ -1599,3 +1599,6 @@ select[aria-expanded=true] {outline:2px solid var(--blue);outline-offset:1px}
   font: 500 12px/1.5 system-ui;
 }
 #commandHint span {grid-column: 1/-1; color: var(--dim)}
+.guide .regexDetails {margin:0 0 20px}
+.guide .regexDetails summary {cursor:pointer;color:var(--blue);padding:6px 0;font-weight:600}
+.syntaxTable.regexComparison tr>:nth-child(2) {width:42%}

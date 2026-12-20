@@ -20,9 +20,15 @@ const descriptions = {
   macro: "반복할 편집 동작을 녹화하거나 재생합니다.",
   marks: "표시한 줄을 찾아 이동하거나 편집합니다.",
   compare: "두 문서의 차이를 확인하고 변경 사항을 합칩니다.",
-  extras: "코드 정렬, SQL 방언 등 편집 도구를 엽니다.",
+  extras: "코드 정렬, SQL 종류 등 편집 도구를 엽니다.",
   regexGuide: "기호별 예시와 날짜 순서를 바꾸는 방법을 봅니다.",
-  regex: "문자열 대신 패턴으로 검색합니다.",
+  regex: "패턴으로 검색합니다. 켜면 고급 정규식을 선택할 수 있습니다.",
+  boost: "Notepad++ 호환 문법으로 중첩 괄호 등 복잡한 패턴을 찾습니다.",
+  findExtended: "\\n은 줄바꿈으로, \\t는 탭으로 해석합니다. 정규식은 꺼집니다.",
+  findWhole: "단어 일부만 일치하는 결과를 제외합니다. 정규식은 꺼집니다.",
+  findWrap: "마지막 결과 다음에는 첫 결과로 돌아갑니다. 이전 찾기는 반대로 이동합니다.",
+  incremental: "검색어를 입력할 때마다 일치하는 위치를 찾습니다.",
+  inSelection: "선택한 범위 안에서만 찾고 바꿉니다.",
   case: "영문 대문자와 소문자를 구분해 찾습니다.",
   prev: "이전 검색 결과로 이동합니다.",
   next: "다음 검색 결과로 이동합니다.",
@@ -35,8 +41,8 @@ const keys = {new:"⌘N",open:"⌘O",save:"⌘S",find:"⌘F",settings:"⌘,",
   more:"⇧⌘P",replace:"⌥⌘F",folder:"⇧⌘F",col:"⌥⌘C",help:"F1",next:"⌘G"};
 
 export function installTooltips(getKeys) {
-  const selector = "button[data-hint], #tools button, #nav button, #findbar .regexGuide";
-  let target, timer, tip, last = -Infinity;
+  const selector = "button[data-hint], #tools button, #nav button, #findbar .regexGuide, #findbar .search-options label";
+  let target, owner, timer, tip, last = -Infinity;
   const observer = new MutationObserver(() => {
     if (target && (!target.isConnected || !tip?.isConnected || !target.getClientRects().length)) hide();
   });
@@ -44,15 +50,16 @@ export function installTooltips(getKeys) {
     clearTimeout(timer);
     observer.disconnect();
     if (tip) {
-      target.removeAttribute("aria-describedby");
+      owner.removeAttribute("aria-describedby");
       tip.remove();
       last = performance.now();
     }
-    target = tip = null;
+    target = owner = tip = null;
   }
   function show(button) {
     if (!button.isConnected || !button.getClientRects().length || button.disabled) return hide();
-    const [op,arg] = button.dataset.op.split(":");
+    owner = button.control || button;
+    const [op,arg] = (button.dataset.op || owner.id).split(":");
     const label = button.getAttribute("aria-label") || button.textContent;
     const preview = op === "togglePreview";
     const title = preview ? (button.getAttribute("aria-pressed")==="true" ? "미리보기 닫기" : "미리보기 열기")
@@ -73,7 +80,7 @@ export function installTooltips(getKeys) {
     if (key) add("kbd",key);
     if (detail) add("span",detail);
     (button.closest("dialog") || document.body).append(tip);
-    button.setAttribute("aria-describedby",tip.id);
+    owner.setAttribute("aria-describedby",tip.id);
     const r = button.getBoundingClientRect();
     const x = (r.left+r.right-tip.offsetWidth)/2;
     const y = r.bottom+9+tip.offsetHeight <= innerHeight-8 ? r.bottom+9 : r.top-tip.offsetHeight-9;
@@ -84,7 +91,7 @@ export function installTooltips(getKeys) {
   function start(event, keyboard) {
     const button = event.target.closest?.(selector);
     if (!button || button===target || event.buttons || event.pointerType==="touch") return;
-    if (keyboard && !button.matches(":focus-visible")) return;
+    if (keyboard && !event.target.matches(":focus-visible")) return;
     hide();
     target = button;
     timer = setTimeout(()=>show(button),keyboard ? 120 : performance.now()-last<450 ? 90 : 450);

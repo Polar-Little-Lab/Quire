@@ -14,8 +14,7 @@ self.onmessage = (e) => {
     self.postMessage({
       error:
         err instanceof SyntaxError
-          ? "정규식 오류 · 괄호나 대괄호, 반복 기호의 위치를 확인하세요. " +
-            err.message
+          ? "정규식 오류 · 괄호가 닫혔는지, 반복 기호 앞에 찾을 문자가 있는지 확인하세요."
           : err.message,
     });
   }

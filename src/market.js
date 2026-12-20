@@ -11,7 +11,7 @@ export function parseCatalog(data) {
     if(entry.format!==1 || typeof id!=="string" || !/^community\.[a-z][a-z0-9.-]*$/.test(id)
        || ids.has(id) || typeof sha256!=="string" || !/^[a-f0-9]{64}$/.test(sha256)
        || ![description,name,author].every(x=>typeof x==="string" && x.trim() && x.length<=160 && !/[\x00-\x1f\u202a-\u202e\u2066-\u2069]/.test(x)))
-      throw Error("확장 이름, 중복 ID, 해시를 확인하세요.");
+      throw Error("확장 목록의 항목이 중복되었거나 파일 확인 정보가 올바르지 않습니다.");
     ids.add(id);
     const item={format:1,id,name,author,version};
     validatePlugin({...item,steps:[{kind:"trim"}]});

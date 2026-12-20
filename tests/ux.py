@@ -29,7 +29,7 @@ assert "연습장" not in p.inner_text("#modal") and not p.locator("#example,[da
 assert p.locator(".shortcutTable tbody tr").count() >= 9
 assert "⇧⌘P" in p.locator(".shortcutTable").inner_text()
 click("help:정규식 기준")
-assert p.locator(".syntaxTable").count()==5
+assert p.locator(".syntaxTable").count()==6
 snap("syntax","#modal")
 click("hide")
 click("more")

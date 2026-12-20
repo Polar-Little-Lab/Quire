@@ -284,7 +284,7 @@ async function replayBoost(p){
       for(const op of p.ops){
         macroAbort=cancel
         if(stopped)throw Error("재생 중지")
-        if(i*p.ops.length>=1000)throw Error("Boost 혼합 매크로는 최대 1,000단계입니다.")
+        if(i*p.ops.length>=1000)throw Error("고급 정규식이 포함된 매크로는 최대 1,000단계까지 실행할 수 있습니다.")
         if(op.rx&&op.boost){
           text=apply(text,(await run({...op,text})).result)
           if(pos!=null)anchor=pos=Math.min(pos,text.length)
@@ -304,7 +304,7 @@ async function replayBoost(p){
 let workers = new Set(),macroAbort=null;
 function run(p) {
   if(p.rx && p.boost){
-    if(!native) return Promise.reject(Error("Mac 기본 창에서 Boost 검색을 실행하세요."))
+    if(!native) return Promise.reject(Error("Mac 앱의 기본 창에서 고급 정규식을 사용하세요."))
     return requestResource(native,"regex",{find:p.find,replace:p.replace??"",exact:p.exact??true,text:p.text}).then(result=>({result}))
   }
   if(p.ops?.some(o=>o.rx&&o.boost)) return replayBoost(p)
@@ -329,7 +329,7 @@ function run(p) {
     workers.add(cancel);if(p.ops)macroAbort=cancel;
     worker.onmessage = (e) => done(e.data.error, e.data);
     worker.onerror = () =>
-      done("검색 엔진을 열 수 없습니다. Quire를 다시 열어 주세요.");
+      done("검색을 시작할 수 없습니다. Quire를 다시 열어 주세요.");
     worker.postMessage(p);
   });
 }
@@ -1576,6 +1576,16 @@ function resetSearch() {
   for (let x of views) x.view.dispatch({ effects: hitChange.of([]) });
   if ($("count")) $("count").textContent = "";
 }
+function syncRegexOptions() {
+  const regex = $("findbar").querySelector('[data-op="regex"]');
+  regex.classList.toggle("chosen", query.rx);
+  regex.setAttribute("aria-pressed", String(query.rx));
+  if (!query.rx) query.boost = false;
+  if (native) {
+    $("boost").closest("label").hidden = !query.rx;
+    $("boost").checked = !!query.boost;
+  }
+}
 function findBar(repl = false, incremental=false) {
   const previousScope=searchOpen&&$("inSelection")?.checked
   resetSearch()
@@ -1585,14 +1595,10 @@ function findBar(repl = false, incremental=false) {
   el.innerHTML = `<div class="row">${btn("reveal", "", "down", "", "바꾸기 표시 전환")}<input id="needle" placeholder="찾을 내용" aria-label="찾을 내용" spellcheck="false" value="${esc(query.find)}">${btn("case", "Aa", "", query.exact ? "chosen" : "", "대소문자 구분")}${btn("regex", ".* 정규식", "", query.rx ? "chosen" : "", "정규식 사용")}<small id="count"></small>${btn("prev", "", "up", "", "이전")}${btn("next", "", "down", "", "다음")}${btn("regexGuide", "<span>정규식 가이드</span>", "book","regexGuide","정규식 가이드")}${btn("endfind", "", "x", "", "닫기")}</div>
  <div id="replacebar" class="row" ${repl ? "" : "hidden"}><textarea id="substitute" rows="1" placeholder="바꿀 내용" aria-label="바꿀 내용"></textarea>${btn("one", "한 건 바꾸기")}${action("all", "모두 바꾸기")}${btn("folder", "파일 검색")}</div>`;
 
-  el.insertAdjacentHTML("beforeend",'<div class="row search-options">'+check("inSelection","선택 영역만",previousScope)+check("findWhole","단어 단위",!!query.whole)+check("findExtended","확장",!!query.ext)+check("findWrap","순환",query.wrap!==false)+check("incremental","즉시 찾기",incremental)+(native?check("boost","Boost",!!(query.rx&&query.boost)):"")+'</div>')
+  el.insertAdjacentHTML("beforeend",'<div class="row search-options">'+check("inSelection","선택 영역만",previousScope)+check("findWhole","단어 단위",!!query.whole)+check("findExtended","특수 문자",!!query.ext)+check("findWrap","처음부터 다시",query.wrap!==false)+check("incremental","즉시 찾기",incremental)+(native?check("boost","고급 정규식",false):"")+'</div>')
+  syncRegexOptions();
   if(native)$("boost").onchange=()=>{
     query.boost=$("boost").checked
-    if(query.boost){
-      query.rx=true;query.ext=query.whole=false
-      $("findWhole").checked=$("findExtended").checked=false
-      el.querySelector('[data-op="regex"]').classList.add("chosen")
-    }
     resetSearch()
   }
   $("substitute").value = query.replace;
@@ -1615,7 +1621,7 @@ function findBar(repl = false, incremental=false) {
   for(const [id,key] of [["findWhole","whole"],["findExtended","ext"],["findWrap","wrap"]]){
     $(id).onchange=()=>{
       query[key]=$(id).checked
-      if(query[key]&&["ext","whole"].includes(key)){query.rx=query.boost=false;if(native)$("boost").checked=false;el.querySelector('[data-op="regex"]').classList.remove("chosen")}
+      if(query[key]&&["ext","whole"].includes(key)){query.rx=false;syncRegexOptions()}
       resetSearch()
     }
   }
@@ -1819,7 +1825,7 @@ function macroPane() {
       "primary",
     ) +
       note(
-        "입력·삭제, 커서 이동, 열 편집, 전체 치환, JSON 정렬·압축, 확장 적용 단계를 기록합니다. 입력값에 민감한 내용을 포함하지 마세요.",
+        "입력·삭제, 커서 이동, 열 편집, 모두 바꾸기, JSON 정렬·압축, 확장 적용 단계를 기록합니다. 입력값에 민감한 내용을 포함하지 마세요.",
       ) +
       btn("trim", "행 끝 공백 제거") +
       btn("sort", "행 정렬") +
@@ -1946,7 +1952,7 @@ function formatPane() {
       action("setformat", "저장 형식 적용") +
       (current.bytes
         ? "<hr>" +
-          btn("reread", "마지막 파일 바이트 다시 읽기") +
+          btn("reread", "선택한 인코딩으로 다시 읽기") +
           note(
             "글자가 깨졌을 때만 선택하세요. 저장하지 않은 수정은 사라집니다.",
           )
@@ -2661,7 +2667,7 @@ function tailPane() {
   show(
     "tail",
     "로그 모니터링",
-    note("2초마다 추가된 바이트만 확인합니다. 추적 중에는 읽기 전용입니다.") +
+    note("2초마다 파일 끝에 추가된 내용을 확인합니다. 추적 중에는 읽기 전용입니다.") +
       (!native && window.showOpenFilePicker && !watching
         ? btn("liveopen", "실시간 파일 선택", "open")
         : "") +
@@ -2939,7 +2945,7 @@ function userLang(name,saved = custom.find((x) => x.name === name),warnings=[]) 
       Array.from({length:8},(_,i)=>
         (i?field("키워드 "+(i+1),'<textarea rows="2" id="group'+i+'">'+esc(saved?.groups?.[i-1]||"")+'</textarea>'):"")+
         check("prefix"+i,(i+1)+"그룹 · 접두사 일치",saved?.prefixes?.[i])+
-        field("글자색 · 6자리 HEX",'<input id="fg'+i+'" maxlength="6" placeholder="테마 기본값" value="'+esc(saved?.styles?.[i]?.fgColor||"")+'">')
+        field("글자색 · 6자리 색상 코드",'<input id="fg'+i+'" maxlength="6" placeholder="예시 315DA4" value="'+esc(saved?.styles?.[i]?.fgColor||"")+'">')
       ).join("")+'</details>'+
       '<details><summary>문자열과 주석 옵션</summary>'+
       Array.from({length:8},(_,i)=>field((i+1)+"번 경계 · 이스케이프 문자",'<input id="escape'+i+'" maxlength="8" value="'+esc(saved?.escapes?.[i]??"\\")+'">')).join("")+
@@ -3193,10 +3199,10 @@ function toolsPane() {
           btn("printText", "선택 또는 본문 인쇄", "file") +
           "<hr><h4>프로그램 실행</h4>" +
           note(
-            "인수는 한 줄에 하나씩 입력하세요. {file}은 저장된 파일 경로, {line}은 현재 행입니다. 저장하지 않은 수정은 전달되지 않습니다.",
+            "실행할 프로그램에 전달할 값을 한 줄에 하나씩 입력하세요. {file}은 저장된 파일 경로, {line}은 현재 행입니다. 저장하지 않은 수정은 전달되지 않습니다.",
           ) +
           field(
-            "인수",
+            "실행 옵션과 전달 값",
             '<textarea id="toolArgs" rows="4" placeholder="--version">' +
               esc(toolArgs) +
               "</textarea>",
@@ -3216,7 +3222,7 @@ const actions = {
   reloadDisk: "디스크에서 다시 읽기",
   multiSelect: "다중 선택 옵션",
   colorMarks: "색상으로 표시",
-  checksum: "해시 계산",
+  checksum: "해시값 계산",
   docInfo: "문서 요약",
   moreTabs: "탭 정리와 색상",
   saveAll: "수정한 파일 모두 저장",
@@ -3756,7 +3762,7 @@ function safeOptions(o) {
           (v) => typeof v === "string" && /^#[a-f0-9]{6}$/i.test(v),
         )
       )
-        throw Error("사용할 수 없는 토큰 서식입니다.");
+        throw Error("이 구문에는 해당 서식을 적용할 수 없습니다.");
       result[kind] = { fg: entry.fg, bg: entry.bg, font: entry.font };
     }
     clean.tokens[name] = result;
@@ -3866,7 +3872,7 @@ function advancedPanel() {
       check("advPairs", "괄호·따옴표 자동 닫기", options.pairs) +
       check("advBrackets", "짝 괄호 강조", options.brackets) +
       check("advSelection", "같은 선택어 강조", options.selection) +
-      btn("tokenStyle", esc(current.lang) + " · 토큰별 서식") +
+      btn("tokenStyle", esc(current.lang) + " · 구문별 서식") +
       "<h4>공통 구문 색상</h4>" +
       Object.entries(palette)
         .map(([k, v]) =>
@@ -3943,7 +3949,7 @@ function advancedPanel() {
       );
       if (!diffs.length) return toast("현재 설정과 같습니다.");
       if($("selectImport")?.checked){
-        const labels={menu:"문맥 메뉴",indent:"들여쓰기",tokens:"토큰 스타일",colors:"구문 색상",pairs:"괄호 닫기",tags:"태그",selection:"선택 강조",brackets:"괄호 강조",margin:"여백",ruler:"기준선",languagePairs:"언어별 괄호"}
+        const labels={menu:"우클릭 메뉴",indent:"들여쓰기",tokens:"구문별 서식",colors:"구문 색상",pairs:"괄호 닫기",tags:"태그",selection:"선택 강조",brackets:"괄호 강조",margin:"여백",ruler:"기준선",languagePairs:"언어별 괄호"}
         modal("가져올 항목 선택",'<div class="inside">'+diffs.map(k=>check("imp_"+k,labels[k]||k,false)+note(esc(JSON.stringify(options[k])+" → "+JSON.stringify(next[k])))).join("")+action("importSelected","선택한 설정 적용")+'</div>')
         $("modal").selectedOptions={next,diffs};return
       }
@@ -4039,7 +4045,7 @@ const moreOps = {systemPanel:"파일·검색·성능 설정",incrementalFind:"�
   clipboardPanel: "클립보드 형식",
   nameCopy: "파일 이름 복사",
   webSearch: "선택 영역 웹 검색",
-  searchSite: "웹 검색 엔진",
+  searchSite: "웹 검색 사이트",
   nativePanel: "파일과 시스템",
   support: "정보 · 진단 · 업데이트",
   results: "검색 결과 목록",
@@ -4073,7 +4079,7 @@ const moreOps = {systemPanel:"파일·검색·성능 설정",incrementalFind:"�
   moveWindow: "동기화 창으로 이동",
   functionComplete:"함수 이름 자동 완성",
   typeMode: "덮어쓰기 모드",
-  virtualSpace: "가상 공간 전환",
+  virtualSpace: "줄 끝 너머로 커서 이동 전환",
   callTip: "함수 매개변수 힌트",
   pathHint: "경로 자동 완성",
   charPanel: "문자표",
@@ -4411,7 +4417,7 @@ async function go(cmd) {
           k,
           "클립보드 형식",
           note(
-            "바이너리는 현재 인코딩으로 왕복 가능한 선택 영역만 다룹니다.",
+            "바이너리 복사와 붙여넣기는 글자를 원본 바이트로 바꿨다가 그대로 복원할 수 있을 때만 가능합니다.",
           ) +
             Object.entries({
               copyText: "복사",
@@ -4488,7 +4494,7 @@ async function go(cmd) {
       case "searchSite":
         show(
           k,
-          "웹 검색 엔진",
+          "웹 검색 사이트",
           field(
             "선택한 내용을 전송할 사이트",
             select(
@@ -4610,7 +4616,7 @@ async function go(cmd) {
         show(
           "styles",
           esc(lang) + " 서식",
-          field("토큰", select("styleKey", Object.values(palette), "")) +
+          field("구문 종류", select("styleKey", Object.values(palette), "")) +
             field("글자색", '<input type="color" id="styleFG">') +
             field("배경색", '<input type="color" id="styleBG">') +
             field(
@@ -4623,7 +4629,7 @@ async function go(cmd) {
             ) +
             '<p><code id="stylePreview"></code></p>' +
             action("styleCommit", "적용") +
-            btn("styleClear", "선택 토큰 초기화") +
+            btn("styleClear", "선택한 구문 서식 초기화") +
             btn("advanced", "편집 환경으로"),
         );
         const preview = () => {
@@ -5034,7 +5040,7 @@ async function go(cmd) {
         query = {
           ...query,
           find: "[\\u{" + a + "}-\\u{" + b + "}]",
-          rx: true,
+          rx: true, boost: false, ext: false, whole: false,
           exact: true,
         };
         findBar();
@@ -5446,12 +5452,10 @@ async function go(cmd) {
       case "regex": {
         const key = k === "case" ? "exact" : "rx";
         query[key] = !query[key];
-        if(!query.rx&&native)query.boost=$("boost").checked=false
         if(query.rx){query.ext=query.whole=false;$("findWhole").checked=$("findExtended").checked=false}
         resetSearch();
-        $("findbar")
-          .querySelector('[data-op="' + k + '"]')
-          .classList.toggle("chosen", query[key]);
+        if (k === "regex") syncRegexOptions();
+        else $("findbar").querySelector('[data-op="case"]').classList.toggle("chosen", query.exact);
         break;
       }
       case "next":
@@ -5930,7 +5934,7 @@ async function go(cmd) {
           k,
           actions[k],
           note(
-            "선택 또는 본문은 UTF-8로 계산합니다. 파일은 원본 바이트를 읽습니다. MD5와 SHA-1은 기존 체크섬 대조용입니다.",
+            "내용이 같은지 비교할 수 있는 값을 만듭니다. 선택 영역과 문서 본문은 UTF-8로, 파일은 저장된 그대로 계산합니다. MD5와 SHA-1은 기존 체크섬 대조용입니다.",
           ) +
             select("algorithm", Object.keys(algorithms), "SHA-256") +
             btn("digest", "선택 또는 본문 계산") +
@@ -6159,7 +6163,7 @@ async function go(cmd) {
           prefixes:Array.from({length:8},(_,i)=>$("prefix"+i).checked),
           styles:Array.from({length:8},(_,i)=>{
             const style={...$("langXML")._styles?.[i]},fg=$("fg"+i).value.trim()
-            if(fg&&!/^[a-f\d]{6}$/i.test(fg))throw Error("글자색은 6자리 HEX로 입력하세요.")
+            if(fg&&!/^[a-f\d]{6}$/i.test(fg))throw Error("글자색은 # 없이 6자리로 입력하세요. 예를 들어 315DA4처럼 숫자와 A~F를 사용하세요.")
             if(fg)style.fgColor=fg
             else delete style.fgColor
             return style
@@ -6438,7 +6442,7 @@ async function go(cmd) {
           btn("formatCode","코드 정렬 · ⇧⌥F","code") +
           btn("autoFormat","저장 시 정렬 · "+(get("autoFormat",false)?"켜짐":"꺼짐"),"settings") +
           btn("plainSave","정렬 없이 저장","save") +
-          field("SQL 방언",select("sqlDialect",["sql","mysql","mariadb","postgresql","plsql","transactsql","sqlite"],get("sqlDialect","sql"))) +
+          field("SQL 종류",select("sqlDialect",["sql","mysql","mariadb","postgresql","plsql","transactsql","sqlite"],get("sqlDialect","sql"))) +
           note("JavaScript, TypeScript, Java, HTML, CSS, SQL, JSON · 최대 20만 자. 저장 시에는 전체 문서를 정렬합니다.") +
           btn("transforms", "문자 변환과 행 정렬", "code") +
             btn("compare", "두 문서 비교", "compare") +
@@ -7184,7 +7188,7 @@ function recovery() {
       (auto && !vault ? btn("encrypt", "복구본 암호화", "settings") : "") +
       note(
         (vault
-          ? "자동 복구본은 AES-GCM으로 암호화됩니다. "
+          ? "자동 복구본은 암호화해 보관합니다(AES-GCM). "
           : auto
             ? "이 기기에 본문과 파일 이름을 평문으로 보관합니다. "
             : "자동 복구가 꺼져 있습니다. ") +
