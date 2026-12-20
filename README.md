@@ -1,4 +1,4 @@
-# Quire 1.0.0-rc.18
+# Quire 1.0.0-rc.19
 
 Quire는 종이를 접어 묶은 책의 한 단위를 뜻합니다. 여러 문서를 한 작업 공간에서 편집하는 macOS용 텍스트·코드 편집기입니다.
 
@@ -7,6 +7,10 @@ Quire는 종이를 접어 묶은 책의 한 단위를 뜻합니다. 여러 문�
 macOS 14 이상 · Apple Silicon 및 Intel · [출시 버전](https://github.com/Polar-Little-Lab/Quire/releases) · [Mac 확인 목록](docs/Quire-Mac-checklist.md)
 
 ZIP을 풀고 Quire.app을 응용 프로그램에 옮깁니다. 출시 버전의 ZIP과 SHA256SUMS.txt를 같은 폴더에 두고 터미널에서 `shasum -a 256 -c SHA256SUMS.txt`로 확인할 수 있습니다.
+
+### RC19 저장과 검색, 확장 실행
+
+같은 이름의 파일은 탭에서 상위 폴더로 구분합니다. 여러 파일 검색 결과는 탭을 옮겨도 유지됩니다. 편집 도구에서 언어를 검색하고 언어별로 저장 시 정렬을 설정할 수 있습니다. ‘설치됨’에서 자주 쓰는 확장을 고정하세요. 창이 좁아지면 ▶ 메뉴에 모입니다.
 
 ### RC18 문서 언어와 코드 정렬
 
