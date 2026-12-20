@@ -36,6 +36,7 @@ if (
   throw Error("Unexpected coverage matrix");
 const script = await bundle("src/main.js", {
 
+  APP_BUILD: JSON.stringify(fs.readFileSync("mac/Info.plist","utf8").match(/<key>CFBundleVersion<\/key>\s*<string>(\d+)<\/string>/)[1]),
   APP_ICON: JSON.stringify(fs.readFileSync("mac/Quire.svg","utf8")),
   APP_VERSION: JSON.stringify(
     JSON.parse(fs.readFileSync("package.json")).version,

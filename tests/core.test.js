@@ -199,3 +199,15 @@ test("Scintilla macro selection, surrogate pairs and line edits",()=>{
   assert.equal(replay("한😀글",[sci(2326)],3,1).text,"한글")
   assert.equal(replay("ab",[{kind:"sci",code:2170,value:"X"}],2,1,0).text,"X")
 })
+
+import {releaseStatus} from "../src/releases.js";
+test("Release candidates compare numerically, stable builds ignore previews",()=>{
+  const build=v=>({tag_name:"v"+v,draft:false,prerelease:v.includes("-rc."),assets:[{state:"uploaded",name:"Quire-v"+v+"-macOS.zip"}]});
+  const releases=["1.0.0-rc.10","1.0.0-rc.9","0.9.0"].map(build);
+  assert.deepEqual(releaseStatus("1.0.0-rc.9",releases),{version:"1.0.0-rc.10",order:1});
+  assert.equal(releaseStatus("0.9.0",releases).order,0);
+  releases.push(build("1.0.0"), {...build("3.0.0"),draft:true},{...build("2.0.0"),assets:[]},build("1.0.0/invalid"));
+  assert.deepEqual(releaseStatus("1.0.0-rc.13",releases),{version:"1.0.0",order:1});
+  assert.equal(releaseStatus("1.1.0",releases).order,-1);
+  assert.equal(releaseStatus("1.0.0",[]),null);
+});
