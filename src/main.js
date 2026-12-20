@@ -1,3 +1,5 @@
+import {prettyXML} from "./xmlFormat.js"
+import {readApi} from "./notepadXml.js"
 import {readMacros} from "./shortcuts.js"
 import {parseCatalog,verifyPackage,acceptResource,requestResource} from "./market.js";
 import { catalog, rows as pluginRows } from "./catalog.js";
@@ -343,6 +345,7 @@ function error(e) {
   toast(msg);
 }
 const langs = { ...builtins };
+let apiData=get("apiData",{})
 let custom = get("customLang", []);
 const baseExtensions = new Map(extensions);
 function registerLangs() {
@@ -542,10 +545,11 @@ function config(d) {
           autocompletion({ activateOnTyping: true, maxRenderedOptions: 30 }),
           EditorState.languageData.of(() => [
             { autocomplete: completeAnyWord },
+            ...(apiData[d.lang]?.names?[{autocomplete:completeFromList(apiData[d.lang].names)}]:[]),
             ...custom
               .filter((x) => x.name === d.lang)
               .map((x) => ({
-                autocomplete: completeFromList(x.words.split(/[\s,]+/)),
+                autocomplete: completeFromList([x.words,...(x.groups||[])].join(" ").split(/[\s,]+/)),
               })),
           ]),
         ],
@@ -2830,38 +2834,6 @@ function compareWith(d) {
   merger.revisions = [a.rev, d.rev];
   $("num").textContent = merger.chunks.length + "곳 차이";
 }
-function prettyXML(text) {
-  if (/<!DOCTYPE/i.test(text))
-    throw Error("DTD가 있는 문서는 정렬하지 않습니다.");
-  const tree = new DOMParser().parseFromString(text, "application/xml");
-  if (tree.querySelector("parsererror"))
-    throw Error("XML 구문이나 공백 보존 속성을 확인하세요.");
-  for (const el of tree.querySelectorAll("*"))
-    if (
-      el.children.length &&
-      Array.from(el.childNodes).some(
-        (n) => n.nodeType === 4 || (n.nodeType === 3 && n.textContent.trim()),
-      )
-    )
-      throw Error("혼합 콘텐츠가 있는 문서는 자동 정렬하지 않습니다.");
-  if (/<!\[CDATA|<!--|xml:space/.test(text))
-    throw Error("주석, 공백 보존, CDATA가 있는 XML은 지원하지 않습니다.");
-  let depth = 0;
-  if (text.trim().includes("\n") || text.includes("> <"))
-    throw Error("공백 보존을 위해 단일 행으로 압축된 XML만 정렬합니다.");
-  return text
-    .trim()
-    .replace(/>\s*</g, ">\n<")
-    .split("\n")
-    .map((l) => {
-      if (l.startsWith("</")) depth--;
-      const s = "  ".repeat(Math.min(80, Math.max(0, depth))) + l;
-      if (/^<[^!?\/]/.test(l) && !l.endsWith("/>") && !l.includes("</"))
-        depth++;
-      return s;
-    })
-    .join("\n");
-}
 const clips = [],
   shortcuts = get("keys", {}),
   keyCommands = {
@@ -4247,7 +4219,7 @@ function showHints(offset = 0) {
     context = doc().sliceString(Math.max(0, pos - 240), pos);
   const name=callContext(context)
   if(!name)throw Error("함수명이나 여는 괄호 뒤에서 실행하세요.")
-  const list=functionList(current.lang,doc(),name).filter(x=>x.split("(")[0].toLowerCase()===name.toLowerCase())
+  const list=functionList(current.lang,doc(),name,apiData[current.lang]?.signatures).filter(x=>x.split("(")[0].toLowerCase()===name.toLowerCase())
   if (!list.length) throw Error("현재 문서에서 함수 선언을 찾지 못했습니다.");
   const index = ((offset % list.length) + list.length) % list.length;
   show(
@@ -6131,7 +6103,7 @@ async function go(cmd) {
       case "functionComplete":{
         const m=current.state.selection.main
         const prefix=doc().sliceString(Math.max(0,m.head-180),m.head).match(/[\p{L}\p{N}_$]*$/u)[0]
-        const list=functionList(current.lang,doc(),prefix)
+        const list=functionList(current.lang,doc(),prefix,apiData[current.lang]?.signatures)
         if(!list.length){toast("일치하는 함수가 없습니다.");break}
         filteredTools("functions","함수 이름 자동 완성",list.map((s,i)=>btn("insertFunction:"+i,esc(s))).join(""))
         $("drawer").func={d:current,rev:current.rev,list,from:m.head-prefix.length,to:m.head}
@@ -6277,11 +6249,40 @@ async function go(cmd) {
         closeDrawer();
         break;
       }
+      case "apiImport":{
+        const lang=current.lang
+        show("apiImport","자동 완성 목록",
+          note(esc(lang)+" · 등록된 항목 "+(apiData[lang]?.names.length||0)+"개")+
+          field("Notepad++ 자동 완성 XML",'<input type="file" id="apiXML" accept=".xml">')+
+          note("현재 언어의 단어와 함수 매개변수 목록을 이 Mac에 저장합니다.")+
+          (apiData[lang]?btn("apiClear","가져온 목록 삭제","del"):""))
+        $("drawer").apiLang=lang
+        $("apiXML").onchange=async e=>{
+          const file=e.target.files[0]
+          if(!file)return
+          try{
+            if(file.size>1048576)throw Error("1 MiB 이하의 파일을 선택하세요.")
+            const list=readApi(await file.text())
+            if(!confirm(lang+"에 단어 "+list.names.length+"개, 함수 서명 "+list.signatures.length+"개를 등록할까요? 기존에 가져온 목록이 교체됩니다."))return
+            const next={...apiData,[lang]:list}
+            localStorage.setItem("quire.apiData",JSON.stringify(next))
+            apiData=next;mount();closeDrawer();toast("자동 완성 목록을 적용했습니다.")
+          }catch(err){toast(err.message)}
+        }
+        break
+      }
+      case "apiClear":{
+        const next={...apiData}
+        if(!confirm("가져온 자동 완성 목록을 삭제할까요?"))break
+        delete next[$("drawer").apiLang]
+        localStorage.setItem("quire.apiData",JSON.stringify(next))
+        apiData=next;mount();closeDrawer();break
+      }
       case "language":
         filteredTools(
           "language",
           "언어",
-          btn("userLang", "사용자 정의 언어", "settings") +
+          btn("userLang", "사용자 정의 언어", "settings") +btn("apiImport","자동 완성 목록","code")+
             Object.keys(langs)
               .map((n) =>
                 btn("lang:" + n, n, n === current.lang ? "check" : "code"),

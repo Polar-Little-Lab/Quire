@@ -29,5 +29,23 @@ msg=p.evaluate("bridge.at(-1)")
 assert msg['find']=='(?R)' and msg['text']=='ok'
 send(op="resource",ticket=msg["ticket"],data=[dict(to=2,insert="",**{"from":0})])
 wait("document.querySelector('#count').textContent.includes('1 / 1')")
+click("endfind")
+def menu(k):click("more");click("menu:"+k)
+menu("language");click("apiImport")
+api="""<NotepadPlus><AutoComplete><KeyWord name="polar" func="yes">
+<Overload retVal="int"><Param name="count"/></Overload>
+<Overload retVal="str"><Param name="name"/></Overload>
+</KeyWord></AutoComplete></NotepadPlus>"""
+p.set_input_files("#apiXML",dict(name="custom.xml",mimeType="application/xml",buffer=api.encode()))
+p.locator("#apiXML").wait_for(state="hidden")
+ed=p.locator(".cm-content").first
+ed.fill("polar(");ed.focus();key("Control+End");menu("callTip")
+assert "polar(count)" in p.inner_text("#drawer")
+click("hint:1");assert "polar(name)" in p.inner_text("#drawer")
+click("dismiss")
+menu("language");click("apiImport");click("apiClear")
+ed.fill('<root>\n<!-- test --><p a=">">a <b/> b</p><x><![CDATA[><]]></x></root>')
+menu("extras");click("xml")
+assert '\n  <!-- test -->\n  <p a=">">a <b/> b</p>\n  <x><![CDATA[><]]></x>\n' in text(),repr(text())
 assert not errors,errors
 b.close();pw.stop()
