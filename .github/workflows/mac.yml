@@ -151,7 +151,7 @@ jobs:
           .venv/bin/pip install playwright
           export CHROME=$(command -v google-chrome)
           .venv/bin/python tests/audit.py reference.json
-          for suite in details locations check-search mark_fold partial_recovery native_batch rc2 native_rc2 settings_xml charset_choice file_ui parity_edges layout_rc3 layout_rc6 ux format_language workflows usability content_search tab_drag multicursor tooltips reading market space_preview dialogs rc5 compat files p2; do
+          for suite in details locations check-search mark_fold partial_recovery native_batch rc2 native_rc2 settings_xml charset_choice file_ui parity_edges layout_rc3 layout_rc6 ux format_language workflows usability save_recovery content_search tab_drag multicursor tooltips reading market space_preview dialogs rc5 compat files p2; do
             .venv/bin/python "tests/$suite.py"
           done
       - if: always()

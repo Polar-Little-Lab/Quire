@@ -1782,3 +1782,30 @@ button:disabled {opacity:.5;cursor:not-allowed}
 #formatScope {display:block;margin:12px 0 6px;color:var(--blue);font-weight:600}
 #market article kbd {display:inline-block;margin-top:8px}
 #plans .diffContext,#plans label {overflow-wrap:anywhere}
+
+/* 저장 및 복구 */
+.appearance .settings .recoveryLink {width:100%;gap:10px;justify-content:flex-start;background:var(--bar);padding:10px 12px;margin:0 0 8px}
+.recoveryLink::after {content:"›";margin-left:auto;color:var(--dim);font-size:18px}
+#drawer:has(#recoveryPane) .inside {padding:0 18px 18px}
+#recoveryPane section {padding:18px 0;display:grid;gap:6px;grid-template-columns:minmax(0,1fr)}
+#recoveryPane section+section {border-top:1px solid var(--line)}
+#recoveryPane h4 {margin:0 0 6px;font-size:14px}
+#recoveryPane button,#restoreList button {display:flex;width:100%;min-height:36px;align-items:center;justify-content:flex-start;gap:9px;white-space:normal;text-align:left;padding:8px 10px;overflow-wrap:anywhere}
+#recoveryPane button svg {flex:none}
+#recoveryPane .recoverySwitch {justify-content:space-between;padding:6px 0;gap:12px}
+#recoveryPane .recoverySwitch:hover {background:transparent;color:var(--blue)}
+.recoverySwitch i {flex:none;width:34px;height:20px;padding:3px;background:var(--dim);border-radius:14px}
+.recoverySwitch i::before {content:"";display:block;border-radius:50%;width:14px;height:14px;background:white;box-shadow:0 1px 3px #0003}
+.recoverySwitch[aria-checked=true] i {background:var(--cta)}
+.dark .recoverySwitch[aria-checked=true] i::before {background:var(--on)}
+.recoverySwitch[aria-checked=true] i::before {transform:translateX(14px)}
+#recoveryPane .note,#recoveryStamp {display:block;margin:2px 0 6px;color:var(--dim);line-height:1.6;font-size:12px;word-break:keep-all;overflow-wrap:anywhere}
+#recoveryPane .primary,#recoveryPane .secondary {justify-content:center;min-height:38px}
+#recoveryPane .secondary {border:1px solid var(--line);background:var(--bg)}
+#recoveryPane .secondary:hover {background:var(--hover)}
+#recoveryPane .danger {color:var(--red)}
+#recoveryPane kbd {margin-left:auto;white-space:nowrap}
+#recoveryPane summary {cursor:pointer;font-size:13px;padding:8px}
+#diskHistory {display:grid;gap:6px;grid-template-columns:minmax(0,1fr)}
+#restoreList {max-height:38vh;overflow:auto}
+#recoveryPane .form {margin:4px 0 6px}
