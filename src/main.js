@@ -76,6 +76,7 @@ import { tags as t } from "@lezer/highlight";
 import { MergeView } from "@codemirror/merge";
 import {
   Image as ImageIcon, ChevronRight, RefreshCw, Folder,
+  Rows2,
   FilePlus,
   FolderOpen,
   Save,
@@ -121,6 +122,7 @@ import { commandIcons } from "./commandIcons.js";
 const icons = {
   ...commandIcons,
   image:ImageIcon,caret:ChevronRight,refresh:RefreshCw,folderClosed:Folder,
+  below: Rows2,
   new: FilePlus,
   open: FolderOpen,
   save: Save,
@@ -1223,7 +1225,7 @@ function paneMenu() {
     "화면 분할",
     '<div class="inside choices">' +
       btn("addRight", "오른쪽에 새 문서", "split") +
-      btn("addBelow", "아래에 새 문서", "col") +
+      btn("addBelow", "아래에 새 문서", "below") +
       (!current.page
         ? btn("clone", "현재 문서 복제 · 오른쪽", "copy") +
           btn("cloneDown", "현재 문서 복제 · 아래", "copy")
@@ -1277,6 +1279,11 @@ function drawMap(d) {
   );
 }
 
+function fileLabel(name) {
+  const chars=Array.from(name)
+  if(chars.length<=16)return esc(name)
+  return '<span class="nameParts"><span>'+esc(chars.slice(0,-8).join(""))+'</span><span>'+esc(chars.slice(-8).join(""))+'</span></span>'
+}
 function tabs() {
   if (current)
     recency = [
@@ -1285,7 +1292,7 @@ function tabs() {
     ];
   schedule();
   const item = (d, active, side = false) =>
-    `<div draggable="true" data-doc="${d.id}" class="tab ${d.color >= 0 && d.color < 5 ? "tabTone" + d.color : ""} ${active ? "chosen" : ""}">${btn("tab:" + d.id, esc(d.name) + (d.lock ? " · 읽기 전용" : ""), d.pin ? "marks" : side ? "file" : "", "filename", d.name)}${d.dirty ? '<i class="dirty"></i>' : ""}${btn("close:" + d.id, "", "x", "tiny", "닫기")}</div>`;
+    `<div draggable="true" data-doc="${d.id}" class="tab ${d.color >= 0 && d.color < 5 ? "tabTone" + d.color : ""} ${active ? "chosen" : ""}">${btn("tab:" + d.id, fileLabel(d.name) + (d.lock ? " · 읽기 전용" : ""), d.pin ? "marks" : side ? "file" : "", "filename", d.name)}${d.dirty ? '<i class="dirty"></i>' : ""}${btn("close:" + d.id, "", "x", "tiny", "닫기")}</div>`;
   views.forEach(({ d }, i) => {
     $("pane" + i).classList.toggle("focus", i === focus);
     $("tabs" + i).innerHTML =
@@ -1411,11 +1418,21 @@ function look() {
     ["extras", "편집 도구", "json"],
     ["map", "문서 맵"],
   ]
-    .map(([id, label, ic]) => btn(id, label, ic || id))
+    .map(([id, label, ic]) => btn(id, "<span>"+esc(label)+"</span>", ic || id, "", label))
     .join("");
+  updateTooltips()
   set("prefs", pref);
   mount();
 }
+function updateTooltips(){
+  for(const button of document.querySelectorAll("#tools button, #findbar .regexGuide")){
+    const label=button.querySelector("span")
+    if(label&&getComputedStyle(label).display==="none")button.title=button.getAttribute("aria-label")
+    else button.removeAttribute("title")
+  }
+}
+new ResizeObserver(updateTooltips).observe($("findbar"))
+window.addEventListener("resize",updateTooltips)
 system.onchange = look;
 function gotoLine(n) {
   if (!n) return;
@@ -1658,7 +1675,7 @@ function findBar(repl = false, incremental=false) {
   searchOpen = true;
   const el = $("findbar");
   el.hidden = false;
-  el.innerHTML = `<div class="row">${btn("reveal", "", "down", "", "바꾸기 표시 전환")}<input id="needle" placeholder="찾을 내용" aria-label="찾을 내용" spellcheck="false" value="${esc(query.find)}">${btn("case", "Aa", "", query.exact ? "chosen" : "", "대소문자 구분")}${btn("regex", ".* 정규식", "", query.rx ? "chosen" : "", "정규식 사용")}<small id="count"></small>${btn("prev", "", "up", "", "이전")}${btn("next", "", "down", "", "다음")}${btn("regexGuide", "정규식 가이드", "book","regexGuide")}${btn("endfind", "", "x", "", "닫기")}</div>
+  el.innerHTML = `<div class="row">${btn("reveal", "", "down", "", "바꾸기 표시 전환")}<input id="needle" placeholder="찾을 내용" aria-label="찾을 내용" spellcheck="false" value="${esc(query.find)}">${btn("case", "Aa", "", query.exact ? "chosen" : "", "대소문자 구분")}${btn("regex", ".* 정규식", "", query.rx ? "chosen" : "", "정규식 사용")}<small id="count"></small>${btn("prev", "", "up", "", "이전")}${btn("next", "", "down", "", "다음")}${btn("regexGuide", "<span>정규식 가이드</span>", "book","regexGuide","정규식 가이드")}${btn("endfind", "", "x", "", "닫기")}</div>
  <div id="replacebar" class="row" ${repl ? "" : "hidden"}><textarea id="substitute" rows="1" placeholder="바꿀 내용" aria-label="바꿀 내용"></textarea>${btn("one", "한 건 바꾸기")}${action("all", "모두 바꾸기")}${btn("folder", "파일 검색")}</div>`;
 
   el.insertAdjacentHTML("beforeend",'<div class="row search-options">'+check("inSelection","선택 영역만",previousScope)+check("findWhole","단어 단위",!!query.whole)+check("findExtended","확장",!!query.ext)+check("findWrap","순환",query.wrap!==false)+check("incremental","즉시 찾기",incremental)+(native?check("boost","Boost",!!(query.rx&&query.boost)):"")+'</div>')
@@ -2851,10 +2868,10 @@ function compareWith(d) {
     throw Error("비교는 두 문서 합계 200만 문자까지 지원합니다.");
   modal(
     "비교 및 병합 · 가운데 화살표로 변경 선택",
-    '<div class="compareHead"><b>' +
-      esc(a.name) +
-      "</b><b>" +
-      esc(d.name) +
+    '<div class="compareHead"><b title="'+esc(a.name)+'">' +
+      fileLabel(a.name) +
+      '</b><b title="'+esc(d.name)+'">' +
+      fileLabel(d.name) +
       '</b></div><div id="diff"></div><div class="row inside">' +
       btn("diffprev", "이전 차이", "up") +
       btn("diffnext", "다음 차이", "down") +
