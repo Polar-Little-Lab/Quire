@@ -23,14 +23,22 @@ t=time.monotonic()
 p.goto(Path('dist/Quire.html').resolve().as_uri())
 p.wait_for_selector('.cm-content')
 print('startup',round((time.monotonic()-t)*1000))
+def seed_documents():
+ files=[dict(name=n,mimeType="text/plain",buffer=data.encode()) for n,data in [
+  ("events.log","tx=2048 status=PAID"),("orders.sql","SELECT 42;"),("response.json",'{"ok":true}')]]
+ p.locator('#openFile').set_input_files(files)
+ p.locator('#title',has_text='response.json').wait_for(state="attached")
+ click('tab:2')
 # START_DEMO
-click('help');click('demo')
+seed_documents()
 # AFTER_DEMO
 click('help')
-p.select_option('#example',index=2)
-p.locator("#result",has_text="order_id=2048").wait_for()
-shot('Guide')
-click('use')
+assert "연습장" not in p.inner_text("#modal")
+click("help:정규식 기준")
+shot("Guide")
+click("hide");click("find");click("reveal");click("regex")
+p.fill("#needle","tx=([0-9]+)");p.fill("#substitute","order_id=$1")
+click("next")
 p.wait_for_selector('.found')
 click('all')
 p.locator(".cm-content",has_text="order_id=2048").first.wait_for()

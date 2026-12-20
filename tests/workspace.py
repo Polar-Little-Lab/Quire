@@ -3,7 +3,7 @@ import tempfile
 p.set_default_timeout(6000)
 def panes():return p.locator('.pane').count()
 def command(op):click('more');click('menu:'+op)
-click('help');click('demo')
+seed_documents()
 click('settings');click('theme:2');p.select_option('#mode',label='다크');click('hide')
 click('split');click('pairSplit:3')
 assert panes()==2
