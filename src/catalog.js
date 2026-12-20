@@ -14,7 +14,10 @@ export const catalog = [
 ].map(([item, icon, description]) => ({ item: validatePlugin(item), icon, description }));
 
 export function rows(installed, tab, query, available = catalog) {
-  const source = tab === "installed" ? installed.map(item => ({item, icon:"plugins", description:""})) : available;
+  const source = tab === "installed" ? installed.map(item => {
+    const entry=available.find(({item:x})=>x.id===item.id&&x.author===item.author&&x.version===item.version&&x.name===item.name);
+    return {item,icon:entry?.icon||"plugins",description:entry?.description||""};
+  }) : available;
   return source.map(entry => {
     const index = installed.findIndex(x => x.id === entry.item.id);
     const local = installed[index];
