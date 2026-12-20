@@ -375,8 +375,53 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMess
     }
     private var runningTool:Process?
     // The editor can only request our index, a versioned package or the local worker.
+    private let searchQueue: OperationQueue = {
+        let queue = OperationQueue()
+        queue.maxConcurrentOperationCount = 2
+        return queue
+    }()
+    private func boostSearch(_ p:[String:Any], _ ticket:Int) {
+        guard let pattern = p["find"] as? String, let text = p["text"] as? String,
+              let replacement = p["replace"] as? String,
+              !pattern.isEmpty, pattern.utf8.count <= 16384, replacement.utf8.count <= 65536,
+              text.utf8.count <= 33554432, searchQueue.operationCount < 4 else {
+            send(["op":"resource","ticket":ticket,"error":"검색 범위를 줄이거나 진행 중인 검색이 끝나면 다시 시도하세요."])
+            return
+        }
+        let exact = (p["exact"] as? Bool ?? true) ? 1 : 0
+        searchQueue.addOperation {
+            let task = Process(), input = Pipe(), output = Pipe()
+            task.executableURL = Bundle.main.bundleURL.appendingPathComponent("Contents/MacOS/QuireRegex")
+            task.standardInput = input
+            task.standardOutput = output
+            var reply:[String:Any] = ["op":"resource","ticket":ticket]
+            do {
+                var data = Data("\(pattern.utf8.count) \(replacement.utf8.count) \(text.utf8.count) \(exact)\n".utf8)
+                for part in [pattern,replacement,text] { data.append(contentsOf:part.utf8) }
+                try task.run()
+                DispatchQueue.global().asyncAfter(deadline:.now()+4) {
+                    if task.isRunning { task.terminate() }
+                }
+                try input.fileHandleForWriting.write(contentsOf:data)
+                try input.fileHandleForWriting.close()
+                let bytes = try output.fileHandleForReading.readToEnd() ?? Data()
+                task.waitUntilExit()
+                if task.terminationStatus == 0 {
+                    reply["data"] = try JSONSerialization.jsonObject(with:bytes)
+                } else {
+                    reply["error"] = task.terminationStatus == 3 ? "검색 결과가 너무 많습니다." : "Boost 정규식과 치환식을 확인하세요. 실행 제한은 3초입니다."
+                }
+            } catch {
+                if task.isRunning { task.terminate() }
+                reply["error"] = "Boost 검색을 완료하지 못했습니다."
+            }
+            let response = reply
+            DispatchQueue.main.async { self.send(response) }
+        }
+    }
     private func resource(_ p: [String:Any]) {
         guard let ticket = p["ticket"] as? Int, let kind = p["resource"] as? String else { return }
+        if kind == "regex" { boostSearch(p,ticket);return }
         Task { @MainActor in
             do {
                 let repo = "Polar-Little-Lab/Quire-Extensions"

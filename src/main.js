@@ -259,8 +259,43 @@ let docs = [],
   stick = true,
   activeLesson = 0,
   taskSerial = 0;
+async function replayBoost(p){
+  let text=p.text, pos=p.cursor, completed=0, stopped=false
+  const until=p.repeat==="end", count=until?10000:p.repeat??1
+  const cancel=()=>{stopped=true}
+  workers.add(cancel)
+  try {
+    for(let i=0;i<count;i++){
+      const remaining=text.length-pos
+      if(until&&remaining===0)break
+      for(const op of p.ops){
+        macroAbort=cancel
+        if(stopped)throw Error("재생 중지")
+        if(i*p.ops.length>=1000)throw Error("Boost 혼합 매크로는 최대 1,000단계입니다.")
+        if(op.rx&&op.boost){
+          text=apply(text,(await run({...op,text})).result)
+          if(pos!=null)pos=Math.min(pos,text.length)
+        }else{
+          const {result}=await run({text,ops:[op],cursor:pos,repeat:1})
+          if(pos==null)text=result
+          else {text=result.text;pos=result.pos}
+        }
+        if(stopped||text.length>16000000)throw Error("재생 중지 또는 결과 크기 초과")
+      }
+      completed++
+      if(until&&text.length-pos>=remaining)break
+    }
+    return {result:pos==null?text:{text,pos,completed}}
+  } finally {workers.delete(cancel);if(macroAbort===cancel)macroAbort=null}
+}
 let workers = new Set(),macroAbort=null;
 function run(p) {
+  if(p.rx && p.boost){
+    if(!native) return Promise.reject(Error("Mac 기본 창에서 Boost 검색을 실행하세요."))
+    return requestResource(native,"regex",{find:p.find,replace:p.replace??"",exact:p.exact??true,text:p.text}).then(result=>({result}))
+  }
+  if(p.ops?.some(o=>o.rx&&o.boost)) return replayBoost(p)
+
   return new Promise((resolve, reject) => {
     const url = URL.createObjectURL(
       new Blob([WORKER_SOURCE], { type: "text/javascript" }),
@@ -1609,7 +1644,16 @@ function findBar(repl = false, incremental=false) {
   el.innerHTML = `<div class="row">${btn("reveal", "", "down", "", "바꾸기 표시 전환")}<input id="needle" placeholder="찾을 내용" aria-label="찾을 내용" spellcheck="false" value="${esc(query.find)}">${btn("case", "Aa", "", query.exact ? "chosen" : "", "대소문자 구분")}${btn("regex", ".* 정규식", "", query.rx ? "chosen" : "", "정규식 사용")}<small id="count"></small>${btn("prev", "", "up", "", "이전")}${btn("next", "", "down", "", "다음")}${btn("practice", "연습", "help")}${btn("endfind", "", "x", "", "닫기")}</div>
  <div id="replacebar" class="row" ${repl ? "" : "hidden"}><textarea id="substitute" rows="1" placeholder="바꿀 내용" aria-label="바꿀 내용"></textarea>${btn("one", "한 건 바꾸기")}${action("all", "모두 바꾸기")}${btn("folder", "파일 검색")}</div>`;
 
-  el.insertAdjacentHTML("beforeend",'<div class="row search-options">'+check("inSelection","선택 영역만",previousScope)+check("findWhole","단어 단위",!!query.whole)+check("findExtended","확장",!!query.ext)+check("findWrap","순환",query.wrap!==false)+check("incremental","즉시 찾기",incremental)+'</div>')
+  el.insertAdjacentHTML("beforeend",'<div class="row search-options">'+check("inSelection","선택 영역만",previousScope)+check("findWhole","단어 단위",!!query.whole)+check("findExtended","확장",!!query.ext)+check("findWrap","순환",query.wrap!==false)+check("incremental","즉시 찾기",incremental)+(native?check("boost","Boost",!!(query.rx&&query.boost)):"")+'</div>')
+  if(native)$("boost").onchange=()=>{
+    query.boost=$("boost").checked
+    if(query.boost){
+      query.rx=true;query.ext=query.whole=false
+      $("findWhole").checked=$("findExtended").checked=false
+      el.querySelector('[data-op="regex"]').classList.add("chosen")
+    }
+    resetSearch()
+  }
   $("substitute").value = query.replace;
   if(pref.historyCap){
    $("needle").setAttribute("list","queryLog")
@@ -1630,7 +1674,7 @@ function findBar(repl = false, incremental=false) {
   for(const [id,key] of [["findWhole","whole"],["findExtended","ext"],["findWrap","wrap"]]){
     $(id).onchange=()=>{
       query[key]=$(id).checked
-      if(query[key]&&["ext","whole"].includes(key)){query.rx=false;el.querySelector('[data-op="regex"]').classList.remove("chosen")}
+      if(query[key]&&["ext","whole"].includes(key)){query.rx=query.boost=false;if(native)$("boost").checked=false;el.querySelector('[data-op="regex"]').classList.remove("chosen")}
       resetSearch()
     }
   }
@@ -5435,6 +5479,7 @@ async function go(cmd) {
       case "regex": {
         const key = k === "case" ? "exact" : "rx";
         query[key] = !query[key];
+        if(!query.rx&&native)query.boost=$("boost").checked=false
         if(query.rx){query.ext=query.whole=false;$("findWhole").checked=$("findExtended").checked=false}
         resetSearch();
         $("findbar")

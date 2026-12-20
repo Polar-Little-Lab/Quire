@@ -76,6 +76,7 @@ jobs:
           identity=$(security find-identity -v -p codesigning "$kc" | awk '/Developer ID Application:/ {print $2; exit}')
           test -n "$identity"
           ditto -x -k Quire-macOS.zip .
+          codesign --force --timestamp --options runtime --sign "$identity" Quire.app/Contents/MacOS/QuireRegex
           codesign --force --timestamp --options runtime --sign "$identity" Quire.app
           codesign --verify --strict Quire.app
           ditto -c -k --keepParent Quire.app submit.zip

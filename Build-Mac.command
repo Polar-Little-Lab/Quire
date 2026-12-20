@@ -7,6 +7,7 @@ test -s dist/Quire.html
 app="build/Quire.app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 mkdir -p build/Quire.iconset
+bash mac/build-regex.sh
 xcrun swift mac/icon.swift
 iconutil -c icns build/Quire.iconset -o "$app/Contents/Resources/Quire.icns"
 for arch in arm64 x86_64; do
