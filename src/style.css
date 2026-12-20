@@ -1809,3 +1809,33 @@ button:disabled {opacity:.5;cursor:not-allowed}
 #diskHistory {display:grid;gap:6px;grid-template-columns:minmax(0,1fr)}
 #restoreList {max-height:38vh;overflow:auto}
 #recoveryPane .form {margin:4px 0 6px}
+
+/* Keep the same spacing for column operations, independent of panel width. */
+#columnEditor {display:grid;grid-template-columns:minmax(0,1fr);gap:16px}
+#columnEditor .form,#columnEditor .note,#columnEditor h4,#columnEditor pre {margin:0;min-width:0}
+#columnEditor .form {gap:7px}
+#columnEditor :is(input,select,button) {min-width:0;width:100%;height:36px}
+#columnEditor .colActions,#numOpts {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+#columnEditor .colActions {padding-bottom:16px;border-bottom:1px solid var(--line)}
+#columnEditor .colActions button {border:1px solid var(--line);background:var(--bg);padding:0 4px;gap:5px;font-size:12px}
+#columnEditor .colActions button:hover {background:var(--hover)}
+#columnEditor .colActions button:last-child {grid-column:1/-1}
+#columnEditor .colActions svg {width:15px;height:15px}
+#columnEditor h4 {display:flex;align-items:center;justify-content:space-between;font-size:13px;gap:6px;flex-wrap:wrap}
+#columnEditor h4 small {font-size:12px;font-weight:400;color:var(--dim)}
+#columnEditor pre {margin-top:8px;background:var(--bar);padding:12px;min-height:62px;max-height:150px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;font-size:13px;line-height:1.65}
+#columnEditor .muted,#columnEditor .note {font:inherit;font-size:12px;line-height:1.6;color:var(--dim)}
+#columnEditor .muted {display:flex;align-items:center}
+#columnEditor .warn {color:var(--red)}
+#columnEditor .note {margin-top:-6px}
+#projectTitle {display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:8px;margin:16px 0}
+#projectTitle label {grid-column:1/-1}
+#projectTitle button {border:1px solid var(--line)}
+#projectTitle input {min-width:0}
+#drawer:has(#projectTitle) .dh h3 {overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+:is(#nav,#tools,#files,#status) button[aria-expanded=true] {color:var(--blue);background:var(--tint)}
+:is(#recoveryPane,#restoreList) :is(.snapshotRow,.pathRow) span {display:block;min-width:0;line-height:1.45}
+:is(#recoveryPane,#restoreList) :is(.snapshotRow,.pathRow) small {display:block;color:var(--dim);font-size:12px;margin-top:3px}
+#diskHistory .pathRow small {direction:rtl;text-align:left;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;unicode-bidi:plaintext}
+#restoreList {display:grid;grid-template-columns:minmax(0,1fr);gap:4px}
+#restoreList svg {flex:none}

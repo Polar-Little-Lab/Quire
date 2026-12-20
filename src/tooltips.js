@@ -64,7 +64,9 @@ export function installTooltips(getKeys) {
     const preview = op === "togglePreview";
     const title = preview ? (button.getAttribute("aria-pressed")==="true" ? "미리보기 닫기" : "미리보기 열기")
       : op === "close" ? "탭 닫기" : label;
-    const detail = preview ? (button.getAttribute("aria-pressed")==="true" ? descriptions.closePreview : "Markdown이나 JSON을 읽기 편한 형태로 봅니다.")
+    const detail = button.getAttribute("aria-expanded")==="true"&&["drawer","findbar"].includes(button.getAttribute("aria-controls"))
+      ? "다시 누르면 닫고 편집기로 돌아갑니다."
+      : preview ? (button.getAttribute("aria-pressed")==="true" ? descriptions.closePreview : "Markdown이나 JSON을 읽기 편한 형태로 봅니다.")
       : op === "help" && arg ? "현재 기능의 사용법을 봅니다." : descriptions[op];
     const custom = getKeys();
     const key = arg || button.closest("dialog") ? "" : custom[op] || keys[op];
