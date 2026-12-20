@@ -1283,7 +1283,13 @@ dialog:has(> .commandList) { margin-block-start:max(5vh,calc((100dvh - min(560px
 #market .extTabs { display:grid;grid-template-columns:0.8fr 1fr 1.2fr;gap:8px;margin:16px 0; }
 #market .extTabs button { min-height:36px;padding:6px 4px;white-space:normal;word-break:keep-all;border:1px solid var(--line);color:var(--dim);font-size:13px; }
 #market .extTabs [aria-pressed=true] { background:var(--tint);border-color:var(--blue);color:var(--blue);font-weight:650; }
-#market .extTools button:last-child { margin-left:auto; }
+#market .extTools [data-op="safeStart"] {color:var(--dim)}
+#market #extList + .extTools {border-top:1px solid var(--line);padding-top:12px}
+#market .extPaused {display:grid;gap:8px;margin:14px 0;padding:14px;border-radius:10px;background:var(--tint);word-break:keep-all}
+#market .extPaused span {font-size:13px;line-height:1.6}
+#market .extPaused .extPrimary {justify-self:start;min-height:34px;padding-inline:14px;margin-top:4px}
+#market .extBlocked {color:var(--dim);cursor:default}
+#market .extActions [data-op^="runPlugin:"] {min-width:80px;min-height:34px}
 #market .extHint, #market small { display:block; font-size:12px; color:var(--dim); margin:3px 0 6px; }
 #market .extHint { margin:12px 0; }
 #market article { display:grid; grid-template-columns:34px minmax(0,1fr); gap:12px; padding:16px 0; border-top:1px solid var(--line); overflow-wrap:anywhere; }
@@ -1291,7 +1297,7 @@ dialog:has(> .commandList) { margin-block-start:max(5vh,calc((100dvh - min(560px
 #market .extIcon { display:grid; place-items:center; background:var(--tint); color:var(--blue); height:34px; border-radius:9px; }
 #market .extActions { margin-top:10px; }
 #market .extActions button { background:var(--bar); }
-#market .extActions .extPrimary { background:var(--cta); color:var(--on); padding-inline:16px; }
+#market .extPaused .extPrimary, #market .extActions .extPrimary { background:var(--cta); color:var(--on); padding-inline:16px; }
 #market button:hover { box-shadow:inset 0 0 0 1px var(--blue); }
 
 /* Shared file browser geometry */

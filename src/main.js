@@ -3276,7 +3276,7 @@ function rollbackPlugin(i) {
   savePlugins();
   redrawMarket();
 }
-function pluginPane(tab = "browse", query = "") {
+function pluginPane(tab = installed.length ? "installed" : "browse", query = "") {
   const paused = get("noPlugins", false);
   const tabs = [
     ["browse", "탐색"], ["installed", "설치됨 " + installed.length],
@@ -3287,15 +3287,20 @@ function pluginPane(tab = "browse", query = "") {
       ${searchField("extQuery", "이름, 설명, 작성자 검색", "확장 검색")}
       <div class="extTabs">${tabs.map(([key, label]) =>
         `<button aria-pressed="${tab === key}" data-tab="${key}">${label}</button>`).join("")}</div>
-      ${native ? '<button id="refreshCatalog" data-op="refreshCatalog">GitHub 목록 새로고침</button>' : ""}
+      ${paused ? `<section class="extPaused" role="status">
+        <strong>모든 확장 실행이 일시 중지됐어요</strong>
+        <span>재개한 뒤 원하는 확장의 ‘실행’을 누르세요. 꺼 둔 확장은 그대로 유지됩니다.</span>
+        ${btn("safeStart","확장 실행 재개","play","extPrimary")}
+      </section>` : ""}
+      <input hidden id="pluginFile" type="file" accept=".json">
+      ${tab==="installed"?'<div id="extList" aria-live="polite"></div>':""}
       <div class="extTools">
+        ${native ? '<button id="refreshCatalog" data-op="refreshCatalog">GitHub 목록 새로고침</button>' : ""}
         ${btn("installPlugin", "파일에서 설치", "open", "", "JSON 파일에서 설치 · 업데이트")}
         ${native ? btn("pluginFolder", "", "open", "", "확장 폴더 열기") : ""}
-        ${btn("safeStart", paused ? "확장 실행 재개" : "확장 실행 중지")}
+        ${!paused&&tab==="installed" ? btn("safeStart","모든 확장 일시 중지") : ""}
       </div>
-      <input hidden id="pluginFile" type="file" accept=".json">
-      ${paused ? note("모든 확장 실행이 중지되었습니다.") : ""}
-      <div id="extList" aria-live="polite"></div>
+      ${tab!=="installed"?'<div id="extList" aria-live="polite"></div>':""}
     </div>`, "확장과 실행");
   const search = $("extQuery");
   if(native && tab==="browse" && !syncingCatalog && Date.now()-get("catalogDate",0)>3600000 && !marketChecked) {
@@ -3308,19 +3313,22 @@ function pluginPane(tab = "browse", query = "") {
   function render() {
     const items = pluginRows(installed, tab, search.value, listings());
     const hint = tab === "updates" ? "내장 및 GitHub 확장을 비교합니다. 직접 받은 확장은 ‘파일에서 설치’로 업데이트하세요."
-      : tab === "browse" ? ("내장 " + catalog.length + "개 · GitHub " + remote.length + "개" + (remote.length ? " · " + new Date(get("catalogDate",0)).toLocaleDateString("ko-KR") : "")) : "실행 전 변경 내용을 미리 볼 수 있습니다.";
-    $("extList").innerHTML = `<div class="extHint">${hint}</div>` +
+      : tab === "browse" ? ("내장 " + catalog.length + "개 · GitHub " + remote.length + "개" + (remote.length ? " · " + new Date(get("catalogDate",0)).toLocaleDateString("ko-KR") : "")) : paused||!installed.length ? "" : "‘실행’을 누르면 변경 전후를 미리 볼 수 있어요. ‘변경 적용’을 눌러야 문서가 바뀝니다.";
+    $("extList").innerHTML = (hint ? `<div class="extHint">${hint}</div>` : "") +
       (items.map(({item, icon: glyph, description, local, index, update}) => {
         const actions = [];
         if (!local || update)
           actions.push(btn("catalogInstall:" + item.id,
             update ? "업데이트" : "설치", "", "extPrimary"));
-        if (local && !local.disabled && !paused)
-          actions.push(btn("runPlugin:" + index, "변경 미리보기", "play"));
-        if (tab === "installed")
-          actions.push(btn("togglePlugin:" + index, local.disabled ? "켜기" : "끄기"),
-            btn("deletePlugin:" + index, "", "del", "", "삭제"));
-        else if (local && !actions.length)
+        if (local && !local.disabled && !paused && !update)
+          actions.push(btn("runPlugin:" + index, "실행", "play", "extPrimary", item.name+" 실행 · 변경 미리보기"));
+        if (tab === "installed") {
+          if(paused&&!local.disabled)
+            actions.push('<button disabled class="extBlocked">'+icon("play")+'실행 중지됨</button>');
+          if(!paused)
+            actions.push(btn("togglePlugin:" + index, local.disabled ? "켜기" : "끄기", "", local.disabled?"extPrimary":""));
+          actions.push(btn("deletePlugin:" + index, "", "del", "", item.name+" 삭제"));
+        } else if (local && !actions.length)
           actions.push(btn("managePlugins", "설치됨 · 관리"));
         if (tab === "installed" && local.previous)
           actions.push(btn("rollbackPlugin:" + index, "이전 버전 복원", "undo"));
@@ -3361,7 +3369,7 @@ function installPlugin(raw,source="로컬 파일",description="") {
       <dt>작성자</dt><dd><bdi>${esc(item.author)}</bdi>${source==="내장"?"":"<small>작성자 이름은 확장에 적힌 정보이며 신원을 확인하지 않았습니다.</small>"}</dd>
       <dt>적용 범위</dt><dd>선택한 부분만 바꿉니다. 선택한 부분이 없으면 문서 전체에 적용합니다.</dd>
     </dl>
-    <div class="detailNote">문서는 그대로 유지됩니다. ‘설치됨’에서 변경 내용을 미리 보고 적용할 수 있어요.</div>
+    <div class="detailNote">설치 후 ‘실행’을 눌러 변경 내용을 미리 보세요. ‘변경 적용’을 누르기 전까지 문서는 그대로 유지됩니다.</div>
     <div class="dialogActions">${btn("hide","취소")}<button type="button" id="confirmExtension" class="primary">${label}</button></div>
   </section>`);
   $("confirmExtension").onclick=()=>{
@@ -3371,7 +3379,9 @@ function installPlugin(raw,source="로컬 파일",description="") {
     hide();
     pluginPane("installed");
     const row=$("extList").querySelector("article:last-child");
-    row?.scrollIntoView({block:"nearest"});
+    const next=$("market").querySelector(".extPaused button")||row?.querySelector("button");
+    next?.focus({preventScroll:true});
+    next?.scrollIntoView({block:"nearest"});
     toast(item.name+" "+label+" 완료");
   };
 }
@@ -3388,7 +3398,7 @@ async function previewPlugin(item) {
   const d=current, rev=d.rev, m=d.state.selection.main,
     from=m.empty?0:m.from, to=m.empty?doc().length:m.to,
     text=d.state.sliceDoc(from,to);
-  if (!text) return previewNotice(item,"문서가 비어 있어요","텍스트를 입력하거나 파일을 연 뒤 ‘변경 미리보기’를 눌러 주세요.");
+  if (!text) return previewNotice(item,"문서가 비어 있어요","텍스트를 입력하거나 파일을 연 뒤 ‘실행’을 눌러 주세요.");
   if (text.length > 2000000) throw Error("200만 자 이하로 선택하세요.");
   const { result } = await run({ text, ops: item.steps });
   if ($("modal").open || drawer!=="plugins") return;
@@ -6282,6 +6292,8 @@ async function go(cmd) {
       case "safeStart":
         set("noPlugins", !get("noPlugins", false));
         redrawMarket();
+        $("drawer").scrollTop=0;
+        $("market").querySelector(".extPaused button, .extActions .extPrimary")?.focus({preventScroll:true});
         break;
       case "togglePlugin":
         installed[arg].disabled = !installed[arg].disabled;
@@ -6306,6 +6318,7 @@ async function go(cmd) {
         for (const step of x.steps || []) recordOp(step);
         pluginResult = null;
         hide();
+        toast("변경을 적용했어요. ⌘Z로 되돌릴 수 있습니다.");
         break;
       }
       case "external":
