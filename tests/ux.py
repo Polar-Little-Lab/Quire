@@ -28,6 +28,8 @@ choose("sqlDialect")
 snap("choice","#drawer")
 p.locator("#choicePopup [role=option]",has_text="PostgreSQL").click()
 assert p.input_value("#sqlDialect")=="postgresql"
+assert not p.evaluate("localStorage.getItem('quire.sqlDialect')")
+click("dialectDefault")
 assert p.evaluate("JSON.parse(localStorage['quire.sqlDialect'])")=="postgresql"
 click("dismiss")
 click("help")

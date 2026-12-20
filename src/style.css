@@ -1700,3 +1700,52 @@ dialog:has(.previewPage) {width:min(740px,94vw)}
 #drawer #formatTools .form,#formatTools .note {margin:0}
 #formatTools .primary {min-height:36px;justify-content:center}
 #formatTools .primary:disabled {background:var(--hover);color:var(--dim);cursor:not-allowed}
+
+/* Shared control states, editor focus and compact layouts. */
+.dialogActions .danger {color:var(--red);margin-right:auto}
+#batchlabel button:disabled {opacity:.45;cursor:not-allowed}
+#batchlabel {display:flex;flex-wrap:wrap;gap:10px}
+.diffContext {margin:14px 0;overflow-wrap:anywhere}
+.diffContext pre {white-space:pre-wrap;margin:4px 0;padding:9px 12px;line-height:1.6}
+.diffContext mark {color:inherit;background:var(--hot);font-weight:700}
+.rangeDiff {max-height:48vh;overflow:auto}
+.tablist button>span small {display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin-top:4px;text-align:left}
+.tablist button>small {font-size:11px;white-space:normal;max-width:36%}
+.tablist button {gap:10px;padding-block:9px}
+#edit .branch .pane.focus .tabs {box-shadow:inset 0 -2px var(--blue);background:var(--tint)}
+.readPanel {position:relative}
+.readerGrip {position:absolute;inset:0 auto 0 0;width:6px;cursor:col-resize;touch-action:none;z-index:1}
+.readerGrip:hover,.readerGrip:focus-visible {background:var(--blue)}
+@container editor (max-width:610px){
+  .readerGrip {width:100%;height:6px;cursor:row-resize}
+}
+@media(max-width:1069px){
+  .side #workspace:has(#drawer:not([hidden])) #files {display:none}
+  .t1.side #workspace:has(#drawer:not([hidden])) .pane:only-child .tabs {display:flex}
+}
+#pinnedExtensions {display:flex;align-items:center;gap:5px}
+#nav .pinExt {max-width:110px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;background:var(--tint);color:var(--blue)}
+#nav:has(#pinnedExtensions) #title {display:none}
+#extScope {font-size:13px;color:var(--blue);font-weight:600;margin-block:12px}
+.contextExtensions {display:grid;gap:5px;padding:14px;border-top:1px solid var(--line);max-height:36vh;overflow:auto}
+.contextExtensions button {justify-content:flex-start;overflow-wrap:anywhere;white-space:normal}
+.choiceList input[type=search] {position:sticky;top:0;width:100%;margin:0 0 6px;background:var(--bg)}
+.choiceList [role=option][hidden] {display:none}
+.choiceList [role=option] small {margin-left:auto;font-size:11px;color:var(--dim)}
+.dialectDefault {margin-top:-9px}
+.dialectDefault button {font-size:12px;color:var(--blue)}
+.formatDefaults {padding:10px 0;margin:8px 0;border-block:1px solid var(--line)}
+.formatDefaults summary {cursor:pointer;padding:6px 8px}
+.formatDefaults[open] summary {margin-bottom:10px}
+#drawer #formatTools .form {gap:8px}
+#nav .pinExt span {overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#nav .pinExt svg {flex:none}
+#nav .pinMenu {display:none}
+@media(max-width:1140px) {
+  #nav .pinMenu {display:flex;background:var(--tint);color:var(--blue)}
+  #nav .pinExt {display:none}
+}
+#market .extActions:has([data-op^="pinPlugin:"]) {display:grid;grid-template-columns:repeat(3,minmax(0,1fr))}
+#market .extActions :is(.extPrimary,.extBlocked) {grid-column:span 2}
+#market .extActions [data-op^="rollbackPlugin:"] {grid-column:1/-1}
+#market .extActions .chosen {background:var(--tint);color:var(--blue)}

@@ -43,6 +43,11 @@ read.locator("h1",has_text="수정됨").wait_for()
 assert not read.locator("script,img,a,iframe").count()
 click("togglePreview");assert not read.count()
 click("togglePreview");read.wait_for()
+grip=p.locator(".readerGrip")
+grip.press("ArrowLeft")
+assert grip.get_attribute("aria-valuenow")=="47"
+grip.dblclick()
+assert grip.get_attribute("aria-valuenow")=="42"
 raw='{"project":"Quire","version":"1.0.0-rc.4","files":[{"id":123456789123456789,"name":"README.md","open":true},{"id":2,"name":"data.json","open":false}]}'
 load("data.json",raw.encode())
 read.locator(".readJSON").wait_for()
