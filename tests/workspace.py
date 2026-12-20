@@ -52,7 +52,7 @@ p.locator('#sessionFile').set_input_files(dict(name='session.json',mimeType='app
 p.wait_for_timeout(400)
 assert panes()==4
 assert sum('restored' in s for s in p.locator('.cm-content').all_text_contents())==2
-click('recovery');click('auto');p.wait_for_timeout(500)
+click('recovery');click('restoreOnStart');click('auto');p.wait_for_timeout(500)
 p.reload();p.wait_for_selector('.cm-content')
 assert panes()==1
 assert 'draft 04' not in text()

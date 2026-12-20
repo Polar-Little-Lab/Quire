@@ -5,8 +5,8 @@ p.goto(Path('dist/Quire.html').resolve().as_uri())
 press=p.keyboard.press
 click("help")
 field=p.locator("#shortcutQuery")
-assert p.locator(".shortcutTable kbd").count()==106
-assert p.locator(".shortcutTable tbody tr").count()==94
+assert p.locator(".shortcutTable kbd").count()==107
+assert p.locator(".shortcutTable tbody tr").count()==95
 for term,label in [("Ctrl+V","아래 페이지"),("Alt+I","후보 열기"),("Cmd+End","문서 끝")]:
     field.fill(term)
     assert label in p.inner_text("#shortcutList"),term

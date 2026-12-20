@@ -1,0 +1,45 @@
+exec(open("tests/bridge.py").read().split('send(op="open"')[0].replace('p.goto(Path',"""p.add_init_script("Object.defineProperty(navigator,'platform',{get:()=> 'MacIntel'})")
+p.goto(Path"""))
+ed=p.locator('.cm-content').first
+def records():
+ return p.evaluate("""async()=>await new Promise(res=>{
+ const req=indexedDB.open("quire04:"+location.pathname,1);req.onsuccess=()=>{
+ const q=req.result.transaction("sessions").objectStore("sessions").getAll();q.onsuccess=()=>res(q.result)
+ }})""")
+send(op="open",token="A",name="same.txt",path="/A/same.txt",data=payload("first"))
+click('save')
+send(op='saved',token='A',name='same.txt',id=p.evaluate('bridge.filter(x=>x.op==="save").at(-1).id'))
+click('settings');click('menu:recovery')
+assert not p.locator('#closedTabs').count()
+send(op='diskHistory',enabled=True,paths=['/etc/foo'],limit=20)
+p.select_option('#diskLimit','10')
+assert p.evaluate("bridge.filter(x=>x.op==='diskLimit').at(-1).limit")==10
+send(op="open",token="B",name="same.txt",path="/B/same.txt",data=payload("second"))
+ed.fill('discard me')
+send(op='action',action='close');click('discardClose')
+assert text()=='first',text()
+send(op='action',action='close')
+key('Meta+Shift+t')
+assert text()=='first',text()
+send(op='action',action='reopenClosed')
+assert text()=='second',text()
+send(op='action',action='recovery')
+if not p.locator('#recoveryPane').is_visible():click('recovery')
+click('checkpoint')
+p.wait_for_timeout(350)
+click('auto');click('restoreOnStart')
+assert records()
+p.reload();p.wait_for_selector('.cm-content')
+assert not text().strip()
+click('recovery')
+for op in ('auto','restoreOnStart'):
+ assert p.locator(f'#recoveryPane [data-op="{op}"]').get_attribute('aria-checked')=='false'
+click('browseRecovery');click('openRecovery:0')
+assert text() in ('first','second'),text()
+if not p.locator("#recoveryPane").is_visible():click("recovery")
+click('deleteRecovery')
+p.wait_for_timeout(350)
+assert not records() and text().strip()
+assert not errors,errors
+print('save, recovery, closed tabs and recent file settings ok')
+b.close();pw.stop()

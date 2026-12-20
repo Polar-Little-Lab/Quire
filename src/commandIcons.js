@@ -154,6 +154,7 @@ export const commandIcons = {
   "paneMenu": Columns2,
   "tree": FolderTree,
   "recovery": History,
+  "reopenClosed": Undo2,
   "compare": Files,
   "plugins": Puzzle,
   "external": Terminal,

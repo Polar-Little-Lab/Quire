@@ -240,6 +240,8 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMess
         item(f,"새 문서","n","new");item(f,"열기…","o","open")
         item(f,"저장","s","save");item(f,"다른 이름으로 저장…","s","saveas",[.command,.shift])
         item(f,"탭 닫기","w","close")
+        item(f,"최근 닫은 탭 다시 열기","t","reopenClosed",[.command,.shift])
+        item(f,"저장 및 복구…","","recovery")
         let edit = add("편집")
         item(edit,"실행 취소","z","undo");item(edit,"다시 실행","z","redo",[.command,.shift])
         for (label,sel,key) in [("잘라내기","cut:","x"),("복사","copy:","c"),("붙여넣기","paste:","v"),("전체 선택","selectAll:","a")] {
@@ -281,14 +283,23 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMess
         web.callAsyncJavaScript("window.quireReceive(payload)", arguments:["payload":obj], in:nil, in:.page, completionHandler:nil)
     }
     private let recentKey="recentDiskPaths"
+    private var recentLimit:Int {
+        let n=UserDefaults.standard.integer(forKey:"recentLimit")
+        return [5,10,20,30,50].contains(n) ? n : 20
+    }
     private func rememberDisk(_ url:URL) {
         let prefs=UserDefaults.standard
         guard prefs.bool(forKey:"rememberDisk") else {return}
         let others=(prefs.stringArray(forKey:recentKey) ?? []).filter{$0 != url.path}
-        prefs.set([url.path]+Array(others.prefix(19)),forKey:recentKey)
+        prefs.set([url.path]+Array(others.prefix(recentLimit-1)),forKey:recentKey)
     }
     private func diskHistory(_ op:String,_ p:[String:Any]){
         let prefs=UserDefaults.standard
+        if op=="diskLimit",let n=p["limit"] as? Int,[5,10,20,30,50].contains(n) {
+            prefs.set(n,forKey:"recentLimit")
+            let paths=prefs.stringArray(forKey:recentKey) ?? []
+            prefs.set(Array(paths.prefix(n)),forKey:recentKey)
+        }
         if op=="toggleDisk" {prefs.set(!prefs.bool(forKey:"rememberDisk"),forKey:"rememberDisk")}
         let enabled=prefs.bool(forKey:"rememberDisk")
         if !enabled || op=="clearDisk" {prefs.removeObject(forKey:recentKey)}
@@ -300,7 +311,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMess
                 paths.remove(at:id);prefs.set(paths,forKey:recentKey)
             }
         }
-        send(["op":"diskHistory","enabled":enabled,"paths":paths])
+        send(["op":"diskHistory","enabled":enabled,"paths":paths,"limit":recentLimit])
     }
     private func backupBeforeSave(_ bytes:Data,_ url:URL,_ mode:String?) throws {
         do {try backup(bytes,url,mode)}
@@ -782,7 +793,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMess
         case "releaseDocument":
             guard message.webView===web,let id=p["token"] as? String else {return}
             files[id]=nil;largeFiles[id]=nil;tails[id]=nil;stamps[id]=nil
-        case "diskHistory","openDisk","toggleDisk","clearDisk":
+        case "diskHistory","openDisk","toggleDisk","clearDisk","diskLimit":
             guard message.webView===web else {return}
             diskHistory(op,p)
         case "pluginFolder","runTool","stopTool","openWith","revealFile","topmost","displayMode","printText":

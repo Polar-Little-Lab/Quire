@@ -1045,7 +1045,7 @@ function switchTo(d, split = false) {
   if (!node) return;
   const old = byID(node.id);
   if (
-    (d.file || d.token || d.page) &&
+    (d.file || d.token || d.page || d.restored) &&
     old !== d &&
     old &&
     !old.dirty &&
@@ -1180,7 +1180,7 @@ async function closeDoc(d, all = false) {
   }
   if (floating?.d === d) closeFloat();
   if (watching === d) stopTail();
-  if (!d.dirty && !d.page && !d.changedDuringTail) remember(d);
+  else if(!d.page&&!d.changedDuringTail&&d!==linkedDoc)rememberClosed(d);
   docs = docs.filter((x) => x !== d);
   const token=d.token||d.page?.token
   if(token&&!docs.some(x=>(x.token||x.page?.token)===token))native?.postMessage({op:"releaseDocument",token})
@@ -1481,7 +1481,7 @@ function tabs() {
     btn("tree", "폴더 열기", "open") +
     explorer() +
     btn("folder", "여러 파일 검색", "find") +
-    btn("recovery", "세션과 복구", "undo");
+    btn("recovery", "저장 및 복구", "undo");
   $("title").textContent = displayName(current) + (current.dirty ? " •" : "");
   document.title = current.name + " — Quire";
 }
@@ -1531,7 +1531,7 @@ function status() {
             : "자동 복구",
       "undo",
       storeError ? "warn" : "",
-      storeError || "세션과 복구",
+      storeError || "저장 및 복구",
     ) +
     (modeOverwrite || virtual
       ? btn(
@@ -2323,6 +2323,7 @@ function settings() {
  })
    .map(([k, l]) => check(k, l, pref[k]))
    .join("")}</div>
+ ${btn("menu:recovery","저장 및 복구","save","recoveryLink")}
  ${check("autoPreview","Markdown·JSON 파일을 열 때 미리보기 표시",get("autoPreview",true))}<div class="row">${btn("reset", "기본값 복원")}${btn("keys", "단축키 지정")}${btn("advanced", "편집 환경")}<span class="end"></span>${action("hide", "완료")}</div></div>`,
   );
   $("autoPreview").onchange = e => set("autoPreview",e.target.checked);
@@ -2662,7 +2663,6 @@ function save(as = false, copy = false) {
   markSaved(d);
   d.bytes = bytes;
   d.dirty = false;
-  remember(d);
   refreshFloat(d);
   tabs();
   toast("사본 저장 요청 · 원본은 유지됩니다.");
@@ -2830,7 +2830,6 @@ window.quireReceive = (p) => {
         a.d.dirty=!!dirtySinceSave(a.d);
         saves.delete(p.id);
         a.finishClose?.(true);
-        remember(a.d);
         refreshFloat(a.d);
         tabs();
         toast("저장했습니다.");
@@ -3428,7 +3427,7 @@ const clips = [],
     tailmenu: "로그 추적",
     split: "화면 분할",
     map: "문서 맵",
-    recovery: "세션과 복구",
+    recovery: "저장 및 복구",
     help: "가이드",
     extras: "편집 도구",
   };
@@ -3491,6 +3490,8 @@ function captureKey(id) {
       if (!e.metaKey && !e.ctrlKey && !e.altKey)
         return error(Error("보조 키를 함께 누르세요."));
       const key = chord(e);
+      if((e.metaKey||e.ctrlKey)&&e.shiftKey&&!e.altKey&&e.code==="KeyT")
+        return error(Error("최근 닫은 탭 다시 열기와 겹칩니다."));
       if(e.altKey&&e.shiftKey&&!e.metaKey&&!e.ctrlKey&&e.code==="KeyF")
         return error(Error("코드 정렬 단축키와 겹칩니다."));
       if (Object.entries(shortcuts).some(([n, k]) => n !== id && k === key))
@@ -4319,7 +4320,13 @@ function macEvent(p) {
   const panel=$("diskHistory")
   if(panel){
     panel.paths=p.paths
-    panel.innerHTML=note("켜면 Mac에 최근 원본 경로를 최대 20개까지 평문으로 기록합니다. 끄면 경로 기록을 지웁니다.")+btn("toggleDisk",p.enabled?"경로 기록 끄기":"최근 경로 기록 켜기")+(p.paths.length?btn("clearDisk","경로 목록 비우기"):"")+p.paths.map((path,i)=>btn("openDisk:"+i,esc(path),"file")).join("")
+    panel.innerHTML=recoverySwitch("toggleDisk","최근 파일 기록",p.enabled)+
+      (p.enabled?field("목록에 보관할 파일 수",select("diskLimit",["5","10","20","30","50"],String(p.limit||20)))+
+       note("이 Mac에 파일 경로를 기록합니다. 끄면 경로 목록이 지워집니다.")+
+       (p.paths.length?p.paths.map((path,i)=>btn("openDisk:"+i,esc(path),"file","pathRow",path)).join("")+
+         btn("clearDisk","최근 파일 목록 지우기","","danger"):note("최근 파일이 없습니다.")):
+         note("원본 파일의 위치를 기록하지 않습니다."));
+    if($("diskLimit"))$("diskLimit").onchange=e=>native.postMessage({op:"diskLimit",limit:Number(e.target.value)});
   }
   return true
  }
@@ -5131,7 +5138,8 @@ function settingsMenu() {
     ["paneMenu", "화면 분할"],
     ...(supportsPreview(current)?[["togglePreview",current.preview?"문서 미리보기 닫기":"문서 미리보기 열기"]]:[]),
     ["tree", "폴더 열기"],
-    ["recovery", "세션과 복구"],
+    ["recovery", "저장 및 복구"],
+    ["reopenClosed", "최근 닫은 탭 다시 열기", "⇧⌘T"],
     ["compare", "파일 비교"],
     ["plugins", "확장 관리"],
     ...runnable().map(item=>["ext_"+item.id,"확장 실행 · "+item.name,shortcuts["ext_"+item.id]]),
@@ -6060,7 +6068,26 @@ async function go(cmd) {
       case "recovery":
         recovery();
         break;
-      case "clearDisk":case "toggleDisk":native?.postMessage({op:k});break
+      case "clearDisk":
+        if(!confirm("최근 파일 목록에서 경로만 지울까요? 원본 파일은 유지됩니다."))break;
+        native?.postMessage({op:k});break;
+      case "toggleDisk":native?.postMessage({op:k});break;
+      case "restoreOnStart":
+        set("restoreOnStart",!get("restoreOnStart",true));
+        recovery();break;
+      case "reopenClosed":reopenClosed();break;
+      case "deleteRecovery":
+        await deleteRecovery();break;
+      case "browseRecovery":
+        await browseRecovery();break;
+      case "openRecovery":{
+        const list=$("restoreChoices")?.records;
+        if(!list)break;
+        hide();
+        if(arg==="all")appendSession({docs:list});
+        else reopen(list[+arg]);
+        break;
+      }
       case "openDisk":{
         const path=$("diskHistory").paths[+arg]
         const opened=docs.find(d=>d.path===path)
@@ -6068,51 +6095,34 @@ async function go(cmd) {
         else native?.postMessage({op:k,index:+arg,path})
         break
       }
-      case "recentClear":case "recentToggle":{
-        if(k==="recentToggle")set("recentEnabled",!get("recentEnabled",true))
-        if(k==="recentClear"||!get("recentEnabled",true))recent=[]
-        if(auto)await checkpoint()
-        recovery();break
-      }
-      case "recent":
-        reopen(recent[+arg]);
-        break;
+      case "recentClear":
+        if(!confirm("닫은 탭 목록을 지울까요? 열려 있는 탭과 원본 파일은 유지됩니다."))break;
+        await clearClosedHistory();
+        recovery();break;
+      case "recentToggle":
+        set("recentEnabled",!get("recentEnabled",true));
+        if(!get("recentEnabled",true))await clearClosedHistory();
+        recovery();break;
+      case "recent":reopenClosed(+arg);break;
       case "checkpoint":
-        if (!auto) throw Error("자동 복구를 먼저 켜세요.");
-        await checkpoint();
-        recovery();
-        break;
+        if(await checkpoint(true))toast("현재 작업을 복구본으로 저장했습니다.");
+        recovery();break;
       case "encrypt":
-        await protectSession();
+        if(vault)await disableEncryption();
+        else await protectSession();
         break;
       case "auto":
-        if(window.quireIndependent)throw Error("독립 창에서는 기본 창의 세션을 변경하지 않습니다.")
-        if (!auto && (await readStore("now"))?.sealed)
-          throw Error(
-            "잠긴 복구본이 있습니다. 앱을 다시 열고 암호를 입력하세요.",
-          );
-        if (
-          auto &&
-          !confirm(
-            "이 기기에 저장한 세션 및 최근 문서 사본을 삭제할까요? 현재 열린 문서는 유지됩니다.",
-          )
-        )
-          break;
-        auto = !auto;
-        set("auto04", auto);
-        if (!auto) {
-          recent = [];
-          storedAt = 0;
-          storeError = "";
-          previous = null;
+        if(window.quireIndependent||link||locking)break;
+        if(!auto&&!(await unlockRecovery()))break;
+        auto=!auto;
+        set("auto04",auto);
+        if(!auto){
+          clearTimeout(delay);clearTimeout(deadline);deadline=null;
+          emergencyPending=false;
           await persistChain;
-          await writeStore(null);
-          vault = null;
-          localStorage.removeItem(storeKey + "emergency");
-        } else await checkpoint();
-        recovery();
-        status();
-        break;
+          toast("자동 보관을 껐습니다. 기존 복구본은 유지됩니다.");
+        }else await checkpoint();
+        status();recovery();break;
       case "prevSnapshot": {
         previous = (await unseal(await readStore("before"), vault)) || previous;
         if (!previous?.docs?.length) throw Error("이전 보관본이 없습니다.");
@@ -7361,6 +7371,9 @@ document.addEventListener(
       }
       return;
     }
+    if(mod&&e.shiftKey&&!e.altKey&&e.code==="KeyT"){
+      e.preventDefault();e.stopPropagation();go("reopenClosed");return;
+    }
     if (key === "escape" && windowMode) {
       changeWindowMode(windowMode);
       return;
@@ -7506,7 +7519,10 @@ let auto = !link && !window.quireIndependent && get("auto04", true),
   delay,
   deadline,
   previous = null,
+  startupCopy = null,
+  recoveryLocked = false,
   recent = [],
+  recentChanged = false,
   storedAt = 0,
   db = null,
   storeError = "",
@@ -7556,16 +7572,16 @@ async function unseal(record, keyring) {
   );
   return JSON.parse(new TextDecoder().decode(raw));
 }
-function passwordDialog(record) {
+function passwordDialog(record,disabling=false) {
   return new Promise((resolve) => {
     const setup = !record;
     modal(
-      setup ? "복구본 암호화" : "복구본 잠금 해제",
+      setup ? "복구본 암호화" : disabling ? "복구본 암호화 끄기" : "복구본 잠금 해제",
       '<form id="unlockForm" class="inside">' +
         note(
           setup
             ? "12자 이상 입력하세요. 암호를 잊으면 복구할 수 없습니다. 현재 세션으로 기존 복구 기록을 교체합니다. 내보낸 파일과 Mac 백업은 평문입니다."
-            : "암호를 입력해 마지막 세션을 여세요. 닫으면 자동 보관 없이 시작합니다.",
+            : disabling ? "암호화를 끄려면 현재 복구본의 암호를 입력하세요." : "이전 작업을 열려면 복구본 암호를 입력하세요.",
         ) +
         field(
           "암호",
@@ -7578,7 +7594,7 @@ function passwordDialog(record) {
             )
           : "") +
         '<p role="alert" id="unlockError"></p><button type="submit" class="primary">' +
-        (setup ? "암호화 시작" : "열기") +
+        (setup ? "암호화 시작" : disabling ? "암호화 끄기" : "열기") +
         "</button></form>",
     );
     const form = $("unlockForm");
@@ -7615,7 +7631,7 @@ function passwordDialog(record) {
   });
 }
 async function protectSession() {
-  if (!auto || link || vault || locking) return;
+  if (!auto || link || vault || locking || recoveryLocked) return;
   const keyring = await passwordDialog(null);
   if (!keyring) return;
   locking = true;
@@ -7624,7 +7640,7 @@ async function protectSession() {
     const wrapped = await seal(capture(), keyring);
     await writeStore(wrapped, true);
     vault = keyring;
-    previous = null;
+    previous = startupCopy = null;
     for (const k of ["before", "emergency", ...(db ? ["now"] : [])])
       localStorage.removeItem(storeKey + k);
     toast("복구본을 암호화했습니다.");
@@ -7659,6 +7675,7 @@ function writeStore(value, replace = false) {
     if (value) {
       const old = localStorage.getItem(storeKey + "now");
       localStorage.setItem(storeKey + "now", JSON.stringify(value));
+      if(replace)localStorage.removeItem(storeKey+"before");
       if (old && !replace)
         try {
           localStorage.setItem(storeKey + "before", old);
@@ -7704,17 +7721,33 @@ function recordDoc(d) {
     scroll: d.scroll,
   };
 }
-function remember(d) {
+// A save is not a close. Never keep a discarded draft in the closed-tab list.
+function rememberClosed(d) {
   if(!get("recentEnabled",true))return;
-  if (
-    !auto ||
-    d.page ||
-    d.state.doc.length > 2000000 ||
-    (!d.state.doc.length && /^제목 없음/.test(d.name))
-  )
-    return;
-  const item = recordDoc(d);
-  recent = [item, ...recent.filter((x) => x.name !== d.name)].slice(0, 8);
+  const saved=d.dirty?savedStates.get(d):null;
+  if(d.dirty&&(!saved||!d.file&&!d.token&&!d.path&&!d.bytes))return;
+  const content=saved?.doc??d.state.doc;
+  if(content.length>2000000||(!content.length&&/^제목 없음/.test(d.name)))return;
+  const item=recordDoc(d);
+  if(saved)Object.assign(item,{text:content.toString(),enc:saved.enc,eol:saved.eol,
+    dirty:false,marks:[],cursor:Math.min(content.length,item.cursor),selection:null});
+  item.closedAt=Date.now();
+  recent=[item,...recent].slice(0,8);
+  recentChanged=true;
+}
+function closedFrom(snap){
+  if(!get("recentEnabled",true)||!Array.isArray(snap?.recent))return [];
+  return snap.recent.filter(r=>r?.closedAt&&typeof r.text==="string"&&
+    typeof r.name==="string"&&Object.hasOwn(langs,r.lang)).slice(0,8);
+}
+function reopenClosed(index=0){
+  const item=recent[index];
+  if(!item)return toast(get("recentEnabled",true)?"다시 열 수 있는 닫힌 탭이 없습니다.":"저장 및 복구에서 닫은 탭 기록을 켜세요.");
+  reopen(item);
+  recent.splice(index,1);
+  recentChanged=true;
+  schedule();
+  toast("닫은 탭을 사본으로 열었습니다. 저장할 때 위치를 선택하세요.");
 }
 function capture() {
   if (!root) return null;
@@ -7740,17 +7773,23 @@ function capture() {
   return snap;
 }
 function schedule() {
-  if (!auto || !sessionReady) return;
+  if (!auto || !sessionReady || locking || recoveryLocked) return;
   emergencyPending = true;
   clearTimeout(delay);
   delay = setTimeout(() => checkpoint(), 700);
   if (!deadline) deadline = setTimeout(() => checkpoint(), 4500);
 }
-function checkpoint() {
+function skipBlankRecovery(){
+  return startupCopy&&!get("restoreOnStart",true)&&docs.length===1&&!current.dirty&&
+     !current.restored&&!current.token&&!current.file&&!current.state.doc.length&&
+     /^제목 없음/.test(current.name)&&!recentChanged;
+}
+function checkpoint(force=false) {
   clearTimeout(delay);
   clearTimeout(deadline);
   deadline = null;
-  if (locking || !sessionReady || !auto) return Promise.resolve(false);
+  if (locking || !sessionReady || !auto||recoveryLocked) return Promise.resolve(false);
+  if(force!==true&&skipBlankRecovery())return Promise.resolve(true);
   let snap;
   try {
     snap = capture();
@@ -7766,6 +7805,7 @@ function checkpoint() {
       await writeStore(vault ? await seal(snap, vault) : snap);
       storedAt = snap.time;
       storeError = "";
+      refreshRecoveryStamp();
       const rescue = localStorage.getItem(storeKey + "emergency");
       if (rescue && JSON.parse(rescue).time <= snap.time)
         localStorage.removeItem(storeKey + "emergency");
@@ -7784,7 +7824,7 @@ window.quireFlush = async () =>
     ? (await checkpoint()) && !docs.some((d) => d.dirty && d.page)
     : !window.hasEdits();
 function rescue() {
-  if (vault || locking || !auto || !sessionReady || !emergencyPending) return;
+  if (vault || locking || !auto || !sessionReady || !emergencyPending||recoveryLocked||skipBlankRecovery()) return;
   try {
     if (docs.reduce((n, d) => n + d.state.doc.length, 0) < 1500000)
       localStorage.setItem(storeKey + "emergency", JSON.stringify(capture()));
@@ -7866,7 +7906,7 @@ function restoreSelection(r){
 }
 function restore(snap) {
   if (!snap || snap.version !== 4 || !Array.isArray(snap.docs)) return false;
-  recent = get("recentEnabled",true)&&Array.isArray(snap.recent)?snap.recent.filter(r=>typeof r?.text==="string"&&typeof r.name==="string"&&Object.hasOwn(langs,r.lang)).slice(0,8):[];
+  recent = closedFrom(snap);
   storedAt = snap.time;
   if (!snap.docs.length) return false;
   const saved = docs,
@@ -7950,14 +7990,15 @@ async function start() {
     db = await connect();
   } catch {}
   let restored = false;
-  if (auto)
+  if (!window.quireIndependent)
     try {
       const saved = await readStore("now");
+      const restoreTabs=get("restoreOnStart",true);
       if (saved?.sealed) {
-        auto = false;
-        vault = await passwordDialog(saved);
-        if (!vault) throw Error("locked");
-        auto = true;
+        recoveryLocked=true;
+        if(auto||restoreTabs)vault=await passwordDialog(saved);
+        if(!vault){auto=false;throw Error("locked")}
+        recoveryLocked=false;
       }
       const last = await unseal(saved, vault),
         backup = await unseal(await readStore("before"), vault).catch(
@@ -7970,11 +8011,15 @@ async function start() {
         .filter(Boolean)
         .sort((a, b) => b.time - a.time);
       previous = list[1] || null;
-      if (list[0]?.docs?.length)
+      startupCopy=list[0]||null;
+      storedAt=startupCopy?.time||0;
+      recent=closedFrom(startupCopy);
+      if (restoreTabs&&startupCopy?.docs?.length)
         restored =
           recoverDocs(list[0], previous) || recoverDocs(previous, null);
     } catch {
-      storeError = "자동 복구를 사용할 수 없습니다";
+      auto=false;
+      storeError = recoveryLocked?"복구본이 잠겨 있습니다":"자동 복구를 사용할 수 없습니다";
     }
   if (!restored) {
     current = make("제목 없음 1");
@@ -7992,75 +8037,139 @@ async function start() {
     );
   for (const msg of waiting) window.quireReceive(msg);
 }
+function recoverySwitch(op,label,on,disabled=false){
+  return '<button type="button" class="recoverySwitch" role="switch" aria-checked="'+!!on+'" data-op="'+op+'"'+(disabled?' disabled':'')+'><span>'+label+'</span><i aria-hidden="true"></i></button>';
+}
+function refreshRecoveryStamp(){
+  if($("recoveryStamp"))$("recoveryStamp").textContent=storeError||
+    (storedAt?"마지막 보관 · "+new Date(storedAt).toLocaleString("ko-KR"):"아직 보관한 작업이 없습니다.");
+}
+async function unlockRecovery(){
+  if(!recoveryLocked)return true;
+  const record=await readStore("now");
+  const key=await passwordDialog(record);
+  if(!key)return false;
+  startupCopy=await unseal(record,key);
+  vault=key;recoveryLocked=false;storeError="";
+  storedAt=startupCopy.time;
+  recent=closedFrom(startupCopy);
+  return true;
+}
+async function disableEncryption(){
+  if(locking||!auto||!vault)return;
+  if(!confirm("암호화를 끌까요? 기존 복구 기록은 현재 작업으로 교체되며 앞으로 본문과 파일 이름을 암호화 없이 보관합니다."))return;
+  await persistChain;
+  const wrapped=await readStore("now");
+  if(!wrapped?.sealed||!await passwordDialog(wrapped,true))return;
+  locking=true;
+  try{
+    await persistChain;
+    const snap=capture();
+    await writeStore(snap,true);
+    vault=null;previous=startupCopy=null;
+    storedAt=snap.time;
+    localStorage.removeItem(storeKey+"emergency");
+  }finally{locking=false;schedule();recovery()}
+}
+async function clearClosedHistory(){
+  if(locking||recoveryLocked)return;
+  recent=[];recentChanged=true;
+  locking=true;
+  try{
+    await persistChain;
+    for(const snap of [previous,startupCopy])if(snap)snap.recent=[];
+    const keys=["now","before"],records=[];
+    for(const k of keys){
+      const snap=await unseal(await readStore(k),vault);
+      if(!snap?.recent?.length)continue;
+      snap.recent=[];
+      records.push([k,vault?await seal(snap,vault):snap]);
+    }
+    if(db&&records.length)await new Promise((resolve,reject)=>{
+      const tx=db.transaction("sessions","readwrite");
+      tx.oncomplete=resolve;tx.onabort=()=>reject(tx.error);
+      for(const [k,v] of records)tx.objectStore("sessions").put(v,k);
+    });
+    if(!db)for(const [k,v] of records)localStorage.setItem(storeKey+k,JSON.stringify(v));
+    const rescue=JSON.parse(localStorage.getItem(storeKey+"emergency")||"null");
+    if(rescue?.recent)localStorage.setItem(storeKey+"emergency",JSON.stringify({...rescue,recent:[]}));
+  }finally{locking=false;schedule()}
+}
+async function deleteRecovery(){
+  if(locking||link||window.quireIndependent)return;
+  if(!confirm("복구본과 닫은 탭 기록을 모두 삭제할까요? 원본 파일, 현재 탭과 저장 전 백업은 유지됩니다. 자동 보관이 켜져 있으면 이후 작업은 다시 보관됩니다."))return;
+  locking=true;
+  try{
+    clearTimeout(delay);clearTimeout(deadline);deadline=null;
+    await persistChain;
+    await writeStore(null);
+    for(const key of ["now","before","emergency"])localStorage.removeItem(storeKey+key);
+    startupCopy=previous=null;recent=[];recoveredCopies=[];storedAt=0;
+    restoreWarning=storeError="";emergencyPending=false;recoveryLocked=false;
+    if(!auto)vault=null;
+    toast("복구 데이터를 삭제했습니다.");
+  }finally{locking=false;status();recovery()}
+}
+async function browseRecovery(){
+  if(!await unlockRecovery())return;
+  await persistChain;
+  const latest=await unseal(await readStore("now"),vault);
+  const prior=await unseal(await readStore("before"),vault).catch(()=>null);
+  const available=[startupCopy,latest,prior].filter((x,i,a)=>x?.docs?.length&&a.findIndex(v=>v?.time===x.time)===i);
+  if(!available.length)return toast("복구할 문서가 없습니다.");
+  modal("이전 작업 복원",'<section class="detailPage" id="restoreChoices">'+
+    field("복구 시점",'<select id="restoreTime">'+available.map((snap,i)=>'<option value="'+i+'">'+(snap===startupCopy?"앱을 열기 전":snap===latest?"최근 보관":"이전 보관")+' · '+new Date(snap.time).toLocaleString("ko-KR")+'</option>').join("")+'</select>')+
+    note("열려 있는 탭을 유지하고 선택한 문서를 새 사본으로 엽니다.")+'<div id="restoreList"></div><div class="dialogActions">'+btn("hide","취소")+action("openRecovery:all","모두 열기")+'</div></section>');
+  const choose=$("restoreTime");
+  (choose.onchange=()=>{
+    const rows=available[+choose.value].docs.filter(r=>typeof r?.text==="string"&&typeof r.name==="string"&&Object.hasOwn(langs,r.lang));
+    $("restoreChoices").records=rows;
+    $("restoreList").innerHTML=rows.map((r,i)=>btn("openRecovery:"+i,esc(r.name),"file")).join("")||note("열 수 있는 문서가 없습니다.");
+    $("restoreChoices").querySelector(".primary").disabled=!rows.length;
+  })();
+}
 function recovery() {
-  if (link || window.quireIndependent) return toast("세션 관리는 기본 창에서 이용하세요. 독립 창은 종료 전에 파일을 저장하세요.");
-  const caption =
-    storeError ||
-    (!auto
-      ? "자동 복구 꺼짐"
-      : storedAt
-        ? "최근 보관 " + new Date(storedAt).toLocaleTimeString("ko-KR")
-        : "첫 보관 대기 중");
-  show(
-    "recovery",
-    "세션과 복구",
-    note(caption) + (restoreWarning?note(esc(restoreWarning))+recoveredCopies.map((r,i)=>btn("recoverCopy:"+i,esc(r.name)+" · 이전 정상본 열기")).join(""):"")+
-      btn("checkpoint", "지금 복구본 보관", "save", "primary") +
-      btn(
-        "auto",
-        auto ? "자동 복구 끄기 및 기록 삭제" : "자동 복구 켜기",
-        "settings",
-      ) +
-      (auto && !vault ? btn("encrypt", "복구본 암호화", "settings") : "") +
-      note(
-        (vault
-          ? "자동 복구본은 암호화해 보관합니다(AES-GCM). "
-          : auto
-            ? "이 기기에 본문과 파일 이름을 평문으로 보관합니다. "
-            : "자동 복구가 꺼져 있습니다. ") +
-          " 추적 중이거나 대용량으로 연 문서는 제외됩니다. 복원한 탭은 사본으로 저장합니다.",
-      ) +
-      (native?'<hr><h4>최근 파일 열기</h4><div id="diskHistory"></div>':"")+
-      "<hr><h4>최근 문서 사본</h4>" +
-      btn("recentToggle",get("recentEnabled",true)?"최근 사본 기록 끄기":"최근 사본 기록 켜기")+btn("recentClear","최근 사본 비우기")+note("닫은 탭의 사본만 관리합니다. 세션 복구본 및 원본 파일은 변경하지 않습니다.")+
-      recent.map((r, i) => btn("recent:" + i, esc(r.name), "file")).join("") +
-      btn("prevSnapshot", "직전 복구본 보기", "undo") +
-      btn("exportSession", "세션 파일 내보내기", "save") +
-      btn("appendSession", "세션 문서를 새 탭으로 추가", "plus") +
-      btn("importSession", "세션으로 창 전체 복원", "open") +
-      (native
-        ? "<h4>저장 전 백업</h4>" +
-          select(
-            "backupMode",
-            ["사용 안 함", "최근 1개", "버전별 보관"],
-            get("backup", "버전별 보관"),
-          ) +
-          btn("systemPanel","백업 경로와 한도")+btn("showBackups", "백업 폴더 열기", "open")
-        : "") +
-      note(
-        "세션 파일에도 본문이 들어갑니다. 다른 사람에게 공유하기 전에 내용을 확인하세요.",
-      ),
-    "세션과 분할",
-  );
-  native?.postMessage({op:"diskHistory"})
-  if ($("backupMode"))
-    $("backupMode").onchange = (e) => set("backup", e.target.value);
+  if (link || window.quireIndependent) return toast("저장 및 복구는 기본 창에서 설정하세요.");
+  const focused=document.activeElement?.closest("#recoveryPane button")?.dataset.op;
+  const open=$("closedTabs")?.open;
+  const part=(label,body)=>'<section><h4>'+label+'</h4>'+body+'</section>';
+  show("recovery","저장 및 복구",'<div id="recoveryPane">'+
+    part("작업 복구",
+      recoverySwitch("restoreOnStart","시작할 때 이전 작업 복원",get("restoreOnStart",true))+
+      recoverySwitch("auto","작업 자동 보관",auto)+
+      recoverySwitch("encrypt","복구본 암호화",!!vault||recoveryLocked,!auto)+
+      note(recoveryLocked?"잠긴 복구본을 열려면 이전 작업 복원을 선택하세요.":!auto?"새 복구본을 만들지 않습니다. 기존 복구본은 유지됩니다.":vault?"이 Mac에 복구본을 암호화해 보관합니다.":"이 Mac에 본문과 파일 이름을 암호화 없이 보관합니다.")+
+      '<small id="recoveryStamp" role="status"></small>'+
+      (auto?action("checkpoint","지금 보관"):"")+btn("browseRecovery","이전 작업 복원","undo","secondary")+
+      (restoreWarning?note(esc(restoreWarning))+recoveredCopies.map((r,i)=>btn("recoverCopy:"+i,esc(r.name)+" · 이전 사본 열기")).join(""):""))+
+    part("닫은 탭",recoverySwitch("recentToggle","닫은 탭 기록",get("recentEnabled",true),recoveryLocked)+
+      (get("recentEnabled",true)?btn("reopenClosed","최근 닫은 탭 다시 열기 <kbd>⇧⌘T</kbd>","undo","","최근 닫은 탭 다시 열기")+
+      (recent.length?'<details id="closedTabs" '+(open?'open':'')+'><summary>닫은 탭 '+recent.length+'개</summary>'+recent.map((r,i)=>btn("recent:"+i,esc(r.name),"file")).join("")+btn("recentClear","닫은 탭 목록 지우기","","danger")+'</details>':"")+
+      note("최대 8개를 사본으로 엽니다. 기록을 끄면 목록이 지워집니다."):""))+
+    (native?part("최근 파일",'<div id="diskHistory"></div>')+
+      part("저장 전 백업",field("이전 파일 보관",select("backupMode",["사용 안 함","최근 1개","버전별 보관"],get("backup","버전별 보관")))+
+      btn("systemPanel","백업 위치와 한도","settings")+btn("showBackups","백업 폴더 열기","open")):"")+
+    part("작업 파일",btn("exportSession","현재 작업 내보내기","save")+btn("appendSession","새 탭으로 가져오기","plus")+btn("importSession","현재 창 전체 바꾸기","open")+
+      note("내보낸 파일과 저장 전 백업은 암호화되지 않습니다. 대용량 문서와 추적 중인 로그는 복구 대상에서 제외됩니다."))+
+    part("데이터 관리",btn("deleteRecovery","복구 데이터 삭제","del","danger"))+"</div>","세션과 분할");
+  refreshRecoveryStamp();
+  if(focused)$("recoveryPane").querySelector('[data-op="'+focused+'"]')?.focus({preventScroll:true});
+  native?.postMessage({op:"diskHistory"});
+  if($("backupMode"))$("backupMode").onchange=e=>set("backup",e.target.value);
 }
 function reopen(r) {
   if (!r) return;
-  switchTo(
-    make(r.name, r.text, {
-      enc: r.enc,
-      eol: r.eol,
-      lang: r.lang,
-      manualLanguage: !!r.manualLanguage, sqlDialect: r.sqlDialect,
-      dirty: true,
-      restored: true,
-    }),
-  );
+  const d=make(r.name,r.text,{
+    enc:r.enc,eol:r.eol,lang:r.lang,manualLanguage:!!r.manualLanguage,
+    sqlDialect:r.sqlDialect,dirty:true,restored:true,scroll:r.scroll||0,
+    color:r.color,rtl:!!r.rtl
+  });
+  d.state=d.state.update({selection:restoreSelection(r),
+    effects:markChange.of((r.marks||[]).filter(pos=>Number.isInteger(pos)&&pos>=0&&pos<=r.text.length))}).state;
+  switchTo(d);
 }
 function exportSession() {
-  const str = JSON.stringify(capture());
+  const str = JSON.stringify({...capture(),recent:[]});
   if (native) {
     native.postMessage({ op: "export", data: str });
     return;
