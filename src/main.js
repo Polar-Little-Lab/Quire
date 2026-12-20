@@ -75,6 +75,7 @@ import {
 import { tags as t } from "@lezer/highlight";
 import { MergeView } from "@codemirror/merge";
 import {
+  Image as ImageIcon, ChevronRight, RefreshCw, Folder,
   FilePlus,
   FolderOpen,
   Save,
@@ -119,6 +120,7 @@ import { lessons, guide, sample } from "./guide.js";
 import { commandIcons } from "./commandIcons.js";
 const icons = {
   ...commandIcons,
+  image:ImageIcon,caret:ChevronRight,refresh:RefreshCw,folderClosed:Folder,
   new: FilePlus,
   open: FolderOpen,
   save: Save,
@@ -182,7 +184,7 @@ const icon = (k) =>
         .join("") +
       "</svg>";
 function btn(id, text = "", ico = "", cls = "", tip = "") {
-  return `<button type="button" data-op="${id}" class="${cls}" title="${esc(tip || text)}" aria-label="${esc(tip || text)}">${icon(ico)}${text}</button>`;
+  return `<button type="button" data-op="${id}" class="${cls}" ${tip&&tip!==text?'title="'+esc(tip)+'"':""} aria-label="${esc(tip || text)}">${icon(ico)}${text}</button>`;
 }
 function select(id, opts, val) {
   return (
@@ -1523,8 +1525,9 @@ function help(page = "연습장", custom = false) {
  <div class="duo">${field("연습용 원문", '<textarea id="exercise" spellcheck="false"></textarea>')}${field("예상 결과", '<pre id="result"></pre>')}</div>
  <div class="row"><span id="demoCount" aria-live="polite"></span>${btn("lessonReset", "초기화", "", "end")}${action("use", "내 문서의 찾기 창으로")}</div>`
       : "<h2>" +
-        page +
+        (page==="정규식 기준"?"정규식 가이드":page) +
         "</h2>" +
+        (page==="정규식 기준"?'<div class="regexExample"><strong>날짜 순서 바꾸기</strong><div>찾기 <code>([0-9]{4})-([0-9]{2})-([0-9]{2})</code></div><div>바꾸기 <code>$3/$2/$1</code></div><div>2026-12-20 → 20/12/2026</div></div>':"") +
         guide[page]
           .map(([t, b]) => "<h4>" + esc(t) + "</h4>" + note(esc(b)))
           .join("");
@@ -1655,7 +1658,7 @@ function findBar(repl = false, incremental=false) {
   searchOpen = true;
   const el = $("findbar");
   el.hidden = false;
-  el.innerHTML = `<div class="row">${btn("reveal", "", "down", "", "바꾸기 표시 전환")}<input id="needle" placeholder="찾을 내용" aria-label="찾을 내용" spellcheck="false" value="${esc(query.find)}">${btn("case", "Aa", "", query.exact ? "chosen" : "", "대소문자 구분")}${btn("regex", ".* 정규식", "", query.rx ? "chosen" : "", "정규식 사용")}<small id="count"></small>${btn("prev", "", "up", "", "이전")}${btn("next", "", "down", "", "다음")}${btn("practice", "연습", "help")}${btn("endfind", "", "x", "", "닫기")}</div>
+  el.innerHTML = `<div class="row">${btn("reveal", "", "down", "", "바꾸기 표시 전환")}<input id="needle" placeholder="찾을 내용" aria-label="찾을 내용" spellcheck="false" value="${esc(query.find)}">${btn("case", "Aa", "", query.exact ? "chosen" : "", "대소문자 구분")}${btn("regex", ".* 정규식", "", query.rx ? "chosen" : "", "정규식 사용")}<small id="count"></small>${btn("prev", "", "up", "", "이전")}${btn("next", "", "down", "", "다음")}${btn("regexGuide", "정규식 가이드", "book","regexGuide")}${btn("endfind", "", "x", "", "닫기")}</div>
  <div id="replacebar" class="row" ${repl ? "" : "hidden"}><textarea id="substitute" rows="1" placeholder="바꿀 내용" aria-label="바꿀 내용"></textarea>${btn("one", "한 건 바꾸기")}${action("all", "모두 바꾸기")}${btn("folder", "파일 검색")}</div>`;
 
   el.insertAdjacentHTML("beforeend",'<div class="row search-options">'+check("inSelection","선택 영역만",previousScope)+check("findWhole","단어 단위",!!query.whole)+check("findExtended","확장",!!query.ext)+check("findWrap","순환",query.wrap!==false)+check("incremental","즉시 찾기",incremental)+(native?check("boost","Boost",!!(query.rx&&query.boost)):"")+'</div>')
@@ -2107,30 +2110,79 @@ function settings() {
 }
 
 const unresolvedFiles=[]
+function mediaType(bytes){
+  const h=String.fromCharCode(...bytes.subarray(0,16))
+  if(h.startsWith("\x89PNG\r\n\x1a\n"))return "image/png"
+  if(h.startsWith("\xff\xd8\xff"))return "image/jpeg"
+  if(/^GIF8[79]a/.test(h))return "image/gif"
+  if(h.startsWith("RIFF")&&h.slice(8,12)==="WEBP")return "image/webp"
+  if(h.slice(4,12)==="ftypavif")return "image/avif"
+  if(h.startsWith("BM")&&bytes.length>26&&bytes[6]===0&&bytes[7]===0)return "image/bmp"
+  if(/^%PDF-|^PK(?:\x03\x04|\x05\x06|\x07\x08)|^\x1f\x8b|^\x7fELF|^7z\xbc\xaf|^Rar!|^SQLite format 3\x00/.test(h))return "binary"
+  return ""
+}
 function readDocumentBytes(info){
-  try{return {...info,...decode(info.bytes)}}
-  catch(err){
-    if(unresolvedFiles.reduce((n,x)=>n+x.bytes.length,0)+info.bytes.length>67108864||unresolvedFiles.length>=20)throw err
-    unresolvedFiles.push(info)
-    if(unresolvedFiles.length===1)showEncodingChoice()
-    return null
+  const type=mediaType(info.bytes)
+  if(!type){
+    try{return {...info,...decode(info.bytes)}}catch{}
   }
+  if(unresolvedFiles.reduce((n,x)=>n+x.bytes.length,0)+info.bytes.length>67108864||unresolvedFiles.length>=20){
+    if(info.token)native?.postMessage({op:"releaseDocument",token:info.token})
+    throw Error("미리 볼 파일이 너무 많습니다. 나눠서 열어 주세요.")
+  }
+  unresolvedFiles.push({...info,type})
+  if(unresolvedFiles.length===1)showEncodingChoice()
+  return null
 }
 function showEncodingChoice(){
  const item=unresolvedFiles[0]
  if(!item)return
- if($("modal").open){$("modal").addEventListener("close",showEncodingChoice,{once:true});return}
- modal("파일 인코딩 선택",'<div class="inside">'+note(esc(item.name)+" · 자동으로 읽을 수 없습니다. 미리보기를 확인한 뒤 선택하세요.")+field("인코딩",select("decodeChoice",encodings,"ANSI (1252)"))+'<pre class="output" id="decodePreview"></pre>'+action("decodeChosen","이 형식으로 열기")+btn("hide","건너뛰기")+'</div>')
- $("decodeChoice").onchange=()=>{
-  for(let n=0;n<4;n++){
-   try{
-    $("decodePreview").textContent=decode(item.bytes.subarray(0,1200+n),$("decodeChoice").value).text.slice(0,250)
-    break
-   }catch(e){$("decodePreview").textContent=e.message}
-  }
+ const panel=$("modal")
+ if(panel.open){panel.addEventListener("close",showEncodingChoice,{once:true});return}
+ const image=item.type.startsWith("image/")
+ const file='<div class="fileIdentity">'+icon(image?"image":"file")+'<strong>'+esc(item.name)+'</strong><small>'+(item.bytes.length<1024?item.bytes.length+" B":Math.ceil(item.bytes.length/1024).toLocaleString()+" KB")+'</small></div>'
+ let url
+ if(item.type){
+   modal(image?"이미지 미리보기":"파일 열기",'<div class="fileDialog">'+file+
+     (image?'<div class="imageStage"><img id="localPreview" alt="'+esc(item.name)+'"></div><small id="imageInfo">이미지를 읽는 중…</small>':note("텍스트로 편집할 수 없는 파일입니다. 원래 앱에서 열어 주세요."))+
+     '</div>',image)
+   if(image){
+     const img=$("localPreview"),info=$("imageInfo")
+     img.onload=()=>{info.textContent=img.naturalWidth+" × "+img.naturalHeight+" px · "+item.type.slice(6).toUpperCase()+" · 읽기 전용"}
+     img.onerror=()=>{img.hidden=true;info.textContent="이미지를 표시할 수 없습니다. 파일을 확인하세요."}
+     url=URL.createObjectURL(new Blob([item.bytes],{type:item.type}))
+     img.src=url
+   }
+ }else{
+   modal("파일 인코딩 선택",'<div class="fileDialog">'+file+note("글자가 올바르게 보이는 인코딩을 선택하세요.")+
+     field("인코딩",select("decodeChoice",encodings,"ANSI (1252)"))+
+     '<div class="sampleBox"><small>미리보기</small><pre id="decodePreview" aria-live="polite"></pre></div>'+
+     '<div class="dialogActions">'+btn("hide","건너뛰기")+action("decodeChosen","이 형식으로 열기")+'</div></div>')
+   const submit=panel.querySelector('[data-op="decodeChosen"]')
+   $("decodeChoice").onchange=()=>{
+     const preview=$("decodePreview")
+     try{
+       const enc=$("decodeChoice").value
+       const source=item.bytes
+       let sample
+       if(source.length<=1048576)sample=decode(source,enc)
+       else for(let n=0;n<4;n++){
+         try{sample=decode(source.subarray(0,1200+n),enc);break}catch(e){if(n===3)throw e}
+       }
+       preview.textContent=sample.text.slice(0,250)
+       preview.classList.remove("failed")
+       submit.disabled=false
+     }catch(e){
+       preview.classList.add("failed")
+       preview.textContent="이 인코딩으로 읽을 수 없습니다.\n"+e.message
+       submit.disabled=true
+     }
+   }
+   $("decodeChoice").onchange()
+   $("decodeChoice").focus()
  }
- $("decodeChoice").onchange()
- $("modal").addEventListener("close",()=>{
+ panel.addEventListener("close",()=>{
+  if(url)URL.revokeObjectURL(url)
   unresolvedFiles.shift()
   if(!item.accepted&&item.token)native?.postMessage({op:"releaseDocument",token:item.token})
   if(unresolvedFiles.length)showEncodingChoice()
@@ -2142,6 +2194,7 @@ async function readFile(file,interactive=false) {
     ? await refData(file.ref)
     : new Uint8Array(await file.arrayBuffer());
   if(interactive)return readDocumentBytes({name:file.name,bytes,file})
+  if(mediaType(bytes))throw Error("텍스트 파일만 검색할 수 있습니다.")
   const { text, ...fmt } = decode(bytes);
   return { name: file.name, text, bytes, file, ...fmt };
 }
@@ -2159,8 +2212,8 @@ async function opened(files) {
     if (file.size > MAX_EDIT) {
       try {
         last = await largeOpen({ file, size: file.size, name: file.name });
-      } catch {
-        errs.push("UTF-8 대용량 파일을 읽을 수 없습니다.");
+      } catch (e) {
+        errs.push(e.message?.startsWith("32 MiB")?e.message:"UTF-8 대용량 파일을 읽을 수 없습니다.");
       }
       continue;
     }
@@ -5402,9 +5455,8 @@ async function go(cmd) {
       case "help":
         help(arg);
         break;
-      case "practice":
-        help("연습장", !!query.find);
-        break;
+      case "regexGuide":
+        help("정규식 기준");break;
       case "lessonReset":
         lesson();
         break;
@@ -6301,7 +6353,15 @@ async function go(cmd) {
         formatPane();
         break;
       case "decodeChosen":{
-        const item=unresolvedFiles[0],fmt=decode(item.bytes,$("decodeChoice").value)
+        const item=unresolvedFiles[0]
+        let fmt
+        try{fmt=decode(item.bytes,$("decodeChoice").value)}
+        catch(e){
+          $("decodePreview").textContent=e.message
+          $("decodePreview").classList.add("failed")
+          $("modal").querySelector('[data-op="decodeChosen"]').disabled=true
+          break
+        }
         const d=addFile({...item,...fmt})
         item.accepted=true;hide();switchTo(d);break
       }
@@ -7407,8 +7467,11 @@ function explorer() {
       )
       .map(([part, entry]) => {
         if (++n > 600) return "";
-        if (typeof entry === "number")
-          return btn("treefile:" + entry, esc(part), "file", "treefile", part);
+        if (typeof entry === "number"){
+          const match=part.match(/^(.+)(\.[a-z0-9]{1,10})$/i)
+          const glyph=/\.(png|jpe?g|webp|gif|bmp|avif|heic|svg)$/i.test(part)?"image":/\.(js|ts|py|css|java|xml|html|sql|swift|cpp|rs|go)$/i.test(part)?"code":/\.json$/i.test(part)?"json":"file"
+          return btn("treefile:"+entry,'<span class="treeName"><span>'+esc(match?.[1]??part)+'</span>'+(match?'<span>'+esc(match[2])+'</span>':"")+'</span>',glyph,"treefile",part)
+        }
         const path = base + "/" + part,
           id = esc(path);
         return (
@@ -7416,18 +7479,16 @@ function explorer() {
           id +
           '" ' +
           (openedBranches.has(path) || !base ? "open" : "") +
-          "><summary>" +
-          icon("open") +
-          " " +
-          esc(part) +
-          "</summary><div>" +
+          '><summary title="'+esc(part)+'">' +
+          icon("caret")+icon("folderClosed")+icon("open")+
+          '<span>'+esc(part)+'</span></summary><div>'  +
           (openedBranches.has(path)||!base?draw(entry,path):"") +
           "</div></details>"
         );
       })
       .join("");
   return (
-    (workspacePath?note(esc(workspacePath))+btn("refreshRoot","새로 고침"):"")+
+    (workspacePath? '<div class="treeRoot"><span title="'+esc(workspacePath)+'">'+esc(workspacePath)+'</span>'+btn("refreshRoot","","refresh","","새로 고침")+"</div>" :"")+
     '<div class="explorer">' +
     draw(tree, "") +
     (n > 600 ? note("앞 600개 항목을 표시합니다.") : "") +
@@ -7575,6 +7636,10 @@ function savePages(d, as, copy) {
   toast("전체 사본 저장 요청 · 원본 유지");
 }
 async function largeOpen(source) {
+  if(/\.(png|gif|jpe?g|bmp|avif|webp|heic|pdf|zip|7z|rar)$/i.test(source.name)){
+    if(source.token)native?.postMessage({op:"releaseDocument",token:source.token})
+    throw Error("32 MiB를 넘는 이미지와 바이너리는 미리 볼 수 없습니다.")
+  }
   const original = await readPage(source, 0);
   return make(source.name, original.text, {
     path: source.path,
