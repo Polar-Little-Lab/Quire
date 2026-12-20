@@ -30,7 +30,7 @@ for op in pages:
     assert not paragraphs.intersection(texts),op
     paragraphs.update(texts)
     if op!="help:다중 변경":
-        assert "다중 선택 옵션" not in body.inner_text(),op
+        assert "같은 내용 찾아 선택" not in body.inner_text(),op
     if op=="help:다중 변경":
         assert body.locator(".guideSteps img").count()==6
         assert "CUSTOMER" in body.inner_text()
@@ -79,17 +79,19 @@ ed.fill("USER_ID\nUSER_NAME\nUSER_EMAIL")
 def select_first():
     ed.locator(".cm-line").first.click(position=dict(x=1,y=10))
     for _ in range(4):press("Shift+ArrowRight")
+def selections(n):
+    p.wait_for_function('(n)=>document.querySelector("#status").innerText.includes(n+"곳 선택")',arg=n)
 def cursors(n):
     p.wait_for_function('(n)=>document.querySelector("#status").innerText.includes("커서 "+n+"개")',arg=n)
 select_first()
 press("Meta+d")
-cursors(2)
+selections(2)
 press("Escape")
 select_first()
 press("Meta+Shift+l")
-cursors(3)
+selections(3)
 press("Escape")
-assert "커서" not in p.inner_text("#status")
+assert "곳 선택" not in p.inner_text("#status")
 ed.locator(".cm-line").first.click(position=dict(x=1,y=10))
 press("Meta+Alt+ArrowDown")
 cursors(2)
@@ -98,15 +100,25 @@ ed.locator(".cm-line").nth(2).click(modifiers=["Meta"],position=dict(x=1,y=10))
 cursors(2)
 select_first()
 click("more")
-p.fill("#filter","다중 선택 옵션")
+p.fill("#filter","다중 커서")
+assert not p.locator('[data-op="menu:multiSelect"]:visible').count()
+click("menu:help:다중 커서")
+assert p.locator(".lessonbody h2").inner_text()=="다중 커서"
+click("hide")
+select_first()
+click("more")
+for name in ["다중 선택 옵션","다중 변경","같은 내용 찾아 선택"]:
+    p.fill("#filter",name)
+    assert p.locator('[data-op="menu:multiSelect"]:visible').inner_text()=="같은 내용 찾아 선택"
 click("menu:multiSelect")
+assert "일치 항목 모두 선택" in p.inner_text("#drawer")
 click("help:다중 변경")
 assert p.locator(".lessonbody h2").inner_text()=="다중 변경"
 if os.getenv("SHOTS"):p.locator("#modal").screenshot(path="/tmp/guide-test.png")
 click("hide")
 assert not p.is_checked("#multiWord")
 click("multi:all")
-cursors(3)
+selections(3)
 p.keyboard.type("CUSTOMER")
 assert ed.inner_text()=="CUSTOMER_ID\nCUSTOMER_NAME\nCUSTOMER_EMAIL",ed.inner_text()
 assert not errors,errors

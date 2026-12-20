@@ -1,7 +1,7 @@
 // Only command controls opt in. File names retain their full native titles.
 const descriptions = {
   side: "왼쪽 문서 목록을 열거나 닫습니다.",
-  tabOptions: "열린 탭을 검색하거나 현재 탭을 고정합니다.",
+  tabOptions: "탭을 찾거나 고정합니다. 목록에서 탭 막대로 끌면 이동하고 본문으로 끌면 분할됩니다.",
   new: "빈 문서를 새 탭에서 엽니다.",
   open: "Mac에서 편집할 파일을 선택합니다.",
   save: "현재 문서의 변경 사항을 저장합니다.",
@@ -16,9 +16,9 @@ const descriptions = {
   outline: "함수 이름을 선택해 해당 위치로 이동합니다.",
   language: "문서의 언어와 구문 강조 방식을 설정합니다.",
   replace: "현재 문서에서 일치하는 내용을 바꿉니다.",
-  folder: "열린 문서나 폴더에서 한 번에 찾습니다.",
+  folder: "열린 문서, 폴더 또는 프로젝트에서 찾고 바꿉니다.",
   macro: "반복할 편집 동작을 녹화하거나 재생합니다.",
-  marks: "표시한 줄을 찾아 이동하거나 편집합니다.",
+  marks: "북마크가 있는 행으로 이동하거나 해당 행을 편집합니다.",
   compare: "두 문서의 차이를 확인하고 변경 사항을 합칩니다.",
   extras: "코드 정렬, SQL 종류 등 편집 도구를 엽니다.",
   regexGuide: "기호별 예시와 날짜 순서를 바꾸는 방법을 봅니다.",

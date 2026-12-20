@@ -83,8 +83,8 @@ with sync_playwright() as pw:
     data=page.screenshot(clip=dict(x=0,y=int(box["y"])-6,width=310,height=91))
     shots['selection']=[310,91,base64.b64encode(data).decode()]
     page.keyboard.press('Escape')
-    for op,term in [('project1','프로젝트 패널 1'),('macro','매크로'),('tailmenu','로그 모니터링'),
-                    ('col','열 편집'),('extras','편집 도구'),('folder','여러 파일 검색'),('multiSelect','다중 선택 옵션')]:
+    for op,term in [('project1','프로젝트 패널 1'),('macro','매크로'),('tailmenu','로그 추적'),
+                    ('col','열 편집'),('extras','편집 도구'),('folder','여러 파일 검색'),('multiSelect','같은 내용 찾아 선택')]:
         action("more").click()
         page.fill('#filter',term)
         capture(op,'menu:'+op,506,117,70)

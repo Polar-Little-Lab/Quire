@@ -78,7 +78,7 @@ export function decode(bytes, force) {
 }
 export function encode(t, enc, eol) {
   if (!ends[eol])
-    throw Error("개행이 섞여 있습니다. 저장할 줄바꿈 형식을 먼저 선택하세요.");
+    throw Error("줄바꿈 형식이 섞여 있습니다. 저장할 줄바꿈 형식을 먼저 선택하세요.");
   const s = t.replaceAll("\n", ends[eol]);
   if (enc.startsWith("UTF-8"))
     return new TextEncoder().encode((enc.endsWith("BOM") ? "\ufeff" : "") + s);
