@@ -32,6 +32,16 @@ p.wait_for_selector(".fileHits mark")
 tabs.first.click()
 assert p.locator(".fileHits mark:visible").count()==2
 click("dismiss")
+click("more");click("menu:folder")
+assert p.input_value("#fileNeedle")=="SELECT"
+click("dismiss")
+click("find");click("reveal")
+p.fill("#needle","1")
+p.fill("#substitute","42")
+click("endfind")
+click("more");click("menu:folder")
+assert p.input_value("#fileNeedle")=="1" and p.input_value("#fileSub")=="42"
+click("dismiss")
 def close_and_save():
     p.locator('#tabs0 .chosen [data-op^="close:"]').click()
     click("saveClose")

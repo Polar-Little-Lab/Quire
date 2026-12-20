@@ -2759,7 +2759,7 @@ function clearFileResults() {
 let previousFiles;
 function rememberFileQuery(){
   if($("fileNeedle"))previousFiles={
-    query:fileQuery(true),scope:$("scope").selectedIndex,glob:$("glob").value,
+    source:JSON.stringify(query),query:fileQuery(true),scope:$("scope").selectedIndex,glob:$("glob").value,
     filter:$("fileFilter").open,replace:$("fileReplace").open,
     searched:!!$("plans").querySelector('[role="status"]'),root:folderFiles
   };
@@ -2769,7 +2769,7 @@ function folder(project=false) {
   if(drawer==="folder"&&!searchOpen&&!project){
     $("fileNeedle").focus();$("fileNeedle").select();return;
   }
-  const last=!searchOpen&&!project?previousFiles:null;
+  const last=!searchOpen&&!project&&previousFiles?.source===JSON.stringify(query)?previousFiles:null;
   const fromReplace=searchOpen && !$("replacebar").hidden;
   if(searchOpen)endfind();
   clearFileResults();
