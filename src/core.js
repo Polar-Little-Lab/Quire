@@ -5,7 +5,7 @@ export function extended(value){
  const code=t[1],literal={n:"\n",r:"\r",t:"\t",0:"\0","\\":"\\"}
  if(Object.hasOwn(literal,code))return literal[code]
  const n=parseInt(t.slice(2),{x:16,u:16,d:10,o:8,b:2}[code])
- if(code!=="u"&&n>255)throw Error("확장 문자 값은 255 이하여야 합니다.")
+ if(code!=="u"&&n>255)throw Error("특수 문자 번호는 0부터 255까지 입력하세요.")
  return String.fromCharCode(n)
  }).replace(/\r\n?/g,"\n")
 }
@@ -35,7 +35,7 @@ export function scan({
       );
     const insert = rx ? expand(replace, m) : replace;
     size += insert.length;
-    if (size > 16000000) throw Error("치환 결과가 너무 큽니다.");
+    if (size > 16000000) throw Error("바꾼 내용이 너무 큽니다. 검색 범위를 줄여 주세요.");
     results.push({ from: m.index, to: m.index + m[0].length, insert });
   }
   return results;

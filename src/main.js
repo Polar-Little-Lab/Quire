@@ -1825,7 +1825,7 @@ function macroPane() {
       "primary",
     ) +
       note(
-        "입력·삭제, 커서 이동, 열 편집, 전체 치환, JSON 정렬·압축, 확장 적용 단계를 기록합니다. 입력값에 민감한 내용을 포함하지 마세요.",
+        "입력·삭제, 커서 이동, 열 편집, 모두 바꾸기, JSON 정렬·압축, 확장 적용 단계를 기록합니다. 입력값에 민감한 내용을 포함하지 마세요.",
       ) +
       btn("trim", "행 끝 공백 제거") +
       btn("sort", "행 정렬") +
@@ -1952,7 +1952,7 @@ function formatPane() {
       action("setformat", "저장 형식 적용") +
       (current.bytes
         ? "<hr>" +
-          btn("reread", "마지막 파일 바이트 다시 읽기") +
+          btn("reread", "선택한 인코딩으로 다시 읽기") +
           note(
             "글자가 깨졌을 때만 선택하세요. 저장하지 않은 수정은 사라집니다.",
           )
@@ -2667,7 +2667,7 @@ function tailPane() {
   show(
     "tail",
     "로그 모니터링",
-    note("2초마다 추가된 바이트만 확인합니다. 추적 중에는 읽기 전용입니다.") +
+    note("2초마다 파일 끝에 추가된 내용을 확인합니다. 추적 중에는 읽기 전용입니다.") +
       (!native && window.showOpenFilePicker && !watching
         ? btn("liveopen", "실시간 파일 선택", "open")
         : "") +
@@ -4045,7 +4045,7 @@ const moreOps = {systemPanel:"파일·검색·성능 설정",incrementalFind:"�
   clipboardPanel: "클립보드 형식",
   nameCopy: "파일 이름 복사",
   webSearch: "선택 영역 웹 검색",
-  searchSite: "웹 검색 엔진",
+  searchSite: "웹 검색 사이트",
   nativePanel: "파일과 시스템",
   support: "정보 · 진단 · 업데이트",
   results: "검색 결과 목록",
@@ -4494,7 +4494,7 @@ async function go(cmd) {
       case "searchSite":
         show(
           k,
-          "웹 검색 엔진",
+          "웹 검색 사이트",
           field(
             "선택한 내용을 전송할 사이트",
             select(

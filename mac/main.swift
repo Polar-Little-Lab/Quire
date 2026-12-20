@@ -529,7 +529,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMess
             if let tool=runningTool,tool.isRunning {tool.terminate()}
         case "runTool":
             guard runningTool==nil else {fail("실행 중인 작업을 먼저 종료하세요.");return}
-            guard let args=p["args"] as? [String],args.count<=256,let line=p["line"] as? Int else {fail("인수 형식을 확인하세요.");return}
+            guard let args=p["args"] as? [String],args.count<=256,let line=p["line"] as? Int else {fail("프로그램에 전달할 값을 확인하세요. 최대 256개까지 입력할 수 있습니다.");return}
             if args.contains(where:{$0.contains("{file}")}) && url==nil {fail("파일을 먼저 저장하세요.");return}
             let panel=NSOpenPanel();panel.title="실행 파일 선택";panel.directoryURL=URL(fileURLWithPath:"/usr/bin")
             guard panel.runModal() == .OK,let exe=panel.url else {return}
