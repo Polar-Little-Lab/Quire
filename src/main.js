@@ -123,7 +123,7 @@ import { encode, decode, encodings, ends } from "./codec.js";
 import { apply, formatJSON } from "./core.js";
 import { regexGuide } from "./regexGuide.js";
 import { illustratedPath, multiGuide } from "./visualGuide.js";
-import { guide, shortcutGroups, multiKeys } from "./guide.js";
+import { guide, shortcutGroups } from "./guide.js";
 import { commandIcons } from "./commandIcons.js";
 const icons = {
   ...commandIcons,
@@ -1463,7 +1463,14 @@ function gotoLine(n) {
   const pos = doc().line(Math.max(1, Math.min(doc().lines, +n || 1))).from;
   revealRange(v(), pos);
 }
-function show(id, name, body, help = "") {
+const panelGuides = {
+  markSearch:"파일과 검색", colorMarks:"파일과 검색", results:"파일과 검색",
+  advanced:"프로젝트와 설정", systemPanel:"프로젝트와 설정", styles:"프로젝트와 설정",
+  functions:"도구와 FAQ", tips:"도구와 FAQ", folds:"도구와 FAQ", apiImport:"도구와 FAQ",
+  moreTabs:"세션과 분할", orderTabs:"세션과 분할", sync:"세션과 분할", workspaceTree:"세션과 분할",
+  report:"파일과 검색", externalChanges:"파일과 검색",
+};
+function show(id, name, body, help = panelGuides[id] || "") {
   delete $("drawer").resultAction;
   if (drawer !== id) $("drawer").scrollTop = 0;
   drawer = id;
@@ -1557,21 +1564,21 @@ function shortcutResults(query="") {
   const ops=bindable(), user=Object.entries(shortcuts).filter(([id])=>Object.hasOwn(ops,id)).map(([id,k])=>[ops[id],k]);
   const q=normalizeShortcut(query);
   const groups=[["직접 지정",user],...shortcutGroups].map(([group,rows])=>[group,
-    rows.filter(([label,key])=>[group,label,key].some(v=>normalizeShortcut(v).includes(q)))
+    rows.filter(row=>[group,...row].some(v=>normalizeShortcut(v).includes(q)))
   ]).filter(([,rows])=>rows.length);
   return groups.length ? shortcutTable(groups) : note("일치하는 단축키가 없습니다.");
 }
 function shortcutGuide() {
-  return illustratedPath("가이드 열기")+illustratedPath("기본과 단축키")+
+  return illustratedPath("기본과 단축키")+
     '<p class="note">⌘ Command　⌥ Option　⇧ Shift　⌃ Control　⌫ 뒤로 삭제　⌦ 앞으로 삭제<br>Mac 설정에 따라 기능 키는 fn과 함께 누르세요. 시스템 단축키가 먼저 작동할 수 있어요.</p>'+
     searchField("shortcutQuery","기능 또는 단축키 검색 · 예시  다중 커서, Cmd+D")+
     '<div id="shortcutList">'+shortcutResults()+'</div>';
 }
 function shortcutTable(rowsByGroup) {
   const groups = rowsByGroup.map(([group, rows]) =>
-    "<tbody>" + rows.map(([label, key], i) =>
+    "<tbody>" + rows.map(([label, ...keys], i) =>
       "<tr>" + (i ? "" : `<th scope="rowgroup" rowspan="${rows.length}">${esc(group)}</th>`) +
-      `<td>${esc(label)}</td><td><kbd>${esc(key)}</kbd></td></tr>`
+      `<td>${esc(label)}</td><td>${keys.map(key=>`<kbd>${esc(key)}</kbd>`).join(" ")}</td></tr>`
     ).join("") + "</tbody>"
   );
   return '<table class="syntaxTable shortcutTable" aria-label="단축키">' +
@@ -1579,18 +1586,40 @@ function shortcutTable(rowsByGroup) {
     groups.join("") + "</table>";
 }
 
-function help(page="기본과 단축키") {
+const relatedGuides = {
+  "열 편집": ["다중 커서"],
+  "프로젝트와 설정": ["파일과 검색", "반복 작업"],
+  "파일과 검색": ["정규식 기준", "대용량과 로그", "세션과 분할"],
+  "반복 작업": ["열 편집"],
+  "도구와 FAQ": ["확장과 실행", "프로젝트와 설정"],
+  "문서 미리보기": ["도구와 FAQ"],
+  "확장과 실행": ["도구와 FAQ"],
+  "정규식 기준": ["대용량과 로그"],
+};
+function help(page="기본과 단축키", query="") {
   const first="기본과 단축키"
   if(!Object.hasOwn(guide,page))page=first
   const title=n=>n==="정규식 기준"?"정규식 가이드":n
   const links=[first,...Object.keys(guide).filter(n=>n!==first)].map(n=>
     btn("help:"+n,title(n),"book",n===page?"chosen":"")).join("")
-  const body=page==="다중 커서" ? multiGuide(shortcutTable([["다중 커서", multiKeys]])) :
+  const body=page==="다중 커서" ? multiGuide(btn("multiKeys","다중 커서 단축키 보기","cmd","guideJump")) :
     (page===first ? shortcutGuide() : illustratedPath(page)) +
     (page==="정규식 기준" ? regexGuide() : guide[page].map(([t,b])=>"<h4>"+esc(t)+"</h4>"+note(esc(b))).join(""))
+  const related=relatedGuides[page]
+  const footer=related ? '<nav class="relatedGuides" aria-label="관련 가이드"><span>관련 가이드</span>'+
+    related.map(n=>btn("guideJump:"+n,title(n),"","guideJump")).join("")+'</nav>' : ""
   modal("가이드 및 FAQ",'<div class="lesson"><aside>'+links+
-    '</aside><div class="lessonbody" tabindex="0"><h2>'+title(page)+'</h2>'+body+"</div></div>",true)
-  if(page===first) $("shortcutQuery").oninput=e=>$("shortcutList").innerHTML=shortcutResults(e.target.value)
+    '</aside><div class="lessonbody" tabindex="0"><h2>'+title(page)+'</h2>'+body+footer+"</div></div>",true)
+  if(page===first) {
+    const input=$("shortcutQuery")
+    input.oninput=()=>{ $("shortcutList").innerHTML=shortcutResults(input.value) }
+    if(query){
+      input.value=query
+      input.oninput()
+      input.focus()
+      input.select()
+    }
+  }
   $("modal").querySelector(".lesson aside .chosen").setAttribute("aria-current","page")
 }
 let searchRange=null,incrementTimer
@@ -1837,7 +1866,7 @@ function markPane() {
           );
         })
         .join(""),
-    "반복 작업",
+    "파일과 검색",
   );
 }
 function macroPane() {
@@ -2706,7 +2735,7 @@ function tailPane() {
       note(
         "추적 중에는 읽기 전용입니다. 파일이 교체되거나 잘리면 다시 열어 주세요.",
       ),
-    "반복 작업",
+    "대용량과 로그",
   );
 }
 function stopTail() {
@@ -3719,7 +3748,7 @@ function projectPanel(i) {
               .join(""),
         )
         .join(""),
-    "파일과 검색",
+    "프로젝트와 설정",
   );
 }
 function projectAction(k, arg) {
@@ -5415,6 +5444,10 @@ async function go(cmd) {
       case "more":
         settingsMenu();
         break;
+      case "multiKeys":
+        help("기본과 단축키","다중 커서");
+        break;
+      case "guideJump":
       case "help":
         help(arg);
         break;
