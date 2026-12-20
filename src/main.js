@@ -22,7 +22,7 @@ import { deleteCharForward } from "@codemirror/commands";
 import { visualMarks, revealRange, foldLevel, hideLines } from "./visual.js";
 import { cmds, algorithms, checksum, occurrences } from "./commands.js";
 import { highlightWhitespace } from "@codemirror/view";
-import { validatePlugin, newer } from "./plugins.js";
+import { validatePlugin, newer, isSpaceReducer, spaceSteps } from "./plugins.js";
 import { builtins, extensions, groupTags, customLanguage, outline } from "./languages.js";
 import {
   autocompletion,
@@ -1517,7 +1517,13 @@ function modal(name, body, wide = false) {
     btn("hide", "", "x", "", "닫기") +
     "</div>" +
     body;
+  const previewTitle=name==="변경 미리보기"&&panel.querySelector(".dh h3");
+  if(previewTitle){
+    previewTitle.tabIndex=-1;
+    previewTitle.autofocus=true;
+  }
   if (!panel.open) panel.showModal();
+  if(previewTitle)previewTitle.focus({preventScroll:true});
   syncWindowChrome();
   if (panel.matches(".guide,.appearance")) {
     const target = panel.querySelector(".lesson aside .chosen, .dh h3");
@@ -3392,6 +3398,67 @@ function previewNotice(item,title,message) {
     <div>${message}</div>
     <div class="dialogActions">${action("hide","편집기로 돌아가기")}</div></section>`);
 }
+function previewSpaces(item,d,rev,m,from,to,text) {
+  const range=m.empty?"문서 전체":d.state.selection.ranges.length>1?"기본 선택 영역 한 곳":"선택한 텍스트";
+  modal("변경 미리보기",`<section id="spacePreview" class="detailPage previewPage">
+    <div class="productLine"><span class="detailIcon">${icon("plugins")}</span>
+      <div><strong>${esc(item.name)}</strong><small>${esc(d.name)} · ${range}</small></div></div>
+    <div>스페이스가 두 칸 이상 이어지면 한 칸으로 줄입니다.
+      <div class="spaceOptions">${check("spaceTabs","탭도 한 칸으로",false)}
+        ${check("spaceIndent","줄 앞 공백과 탭 제거",false)}
+        ${check("spaceBlank","빈 줄 삭제",false)}</div>
+    </div>
+    <div id="spaceResult"></div>
+    <div class="spaceLegend">${check("spaceMarks","공백 표시",true)}<small>· 스페이스　→ 탭　↵ 줄바꿈</small></div>
+    <div class="dialogActions"><span id="spaceStatus" role="status"></span>${btn("hide","취소")}${action("commitPlugin","변경 적용")}</div>
+  </section>`);
+  const panel=$("spacePreview"),applyButton=panel.querySelector('[data-op="commitPlugin"]');
+  let ticket=0,output=text;
+  function draw(){
+    let offset=0;
+    if(output!==text)while(text[offset]===output[offset])offset++;
+    else offset=Math.max(0,text.search(/\t|^ +|^\n/m));
+    const start=Math.max(0,Math.min(offset-200,Math.max(text.length,output.length)-2000));
+    const block=(title,value)=>{
+      const excerpt=value.slice(start,start+2000);
+      const body=$("spaceMarks").checked ? esc(excerpt).replace(/[ \t\n]/g,c=>
+        '<span class="spaceMark">'+(c===" "?"·":c==="\t"?"→":"↵")+'</span>'+(c==="\n"?"\n":"")) : esc(excerpt);
+      return `<section><h4>${title}<small>${value.length.toLocaleString()}자</small></h4><pre class="output">${start?"…":""}${body||"내용 없음"}${start+2000<value.length?"…":""}</pre></section>`;
+    };
+    $("spaceResult").innerHTML='<div class="previewPair">'+block("변경 전",text)+block("변경 후",output)+'</div>'+
+      (Math.max(text.length,output.length)>2000?'<small>최대 2,000자를 표시합니다. 변경은 대상 전체에 적용됩니다.</small>':"");
+  }
+  async function refresh(){
+    const id=++ticket;
+    pluginResult=null;
+    applyButton.disabled=true;
+    $("spaceStatus").textContent="미리보기 준비 중…";
+    const steps=spaceSteps(item,{tabs:$("spaceTabs").checked,indent:$("spaceIndent").checked,blank:$("spaceBlank").checked});
+    try{
+      const {result}=await run({text,ops:steps});
+      if(!panel.isConnected||ticket!==id)return;
+      if(current!==d||d.rev!==rev||!m.eq(d.state.selection.main)||!installed.includes(item)||item.disabled||get("noPlugins",false))
+        throw Error("문서 또는 확장이 변경됐습니다. 다시 실행하세요.");
+      output=result;
+      draw();
+      if(result===text){
+        $("spaceStatus").textContent=steps.length>1?"선택한 조건에 맞는 공백이 없어요.":"연속된 스페이스가 없어요. 탭이나 빈 줄은 위에서 따로 선택하세요.";
+        return;
+      }
+      $("spaceStatus").textContent=result.length?"변경할 내용을 확인하세요.":"선택한 범위의 내용이 모두 삭제됩니다.";
+      pluginResult={d,rev,from,to,insert:result,steps};
+      applyButton.disabled=false;
+    }catch(e){
+      if(panel.isConnected&&ticket===id){
+        $("spaceResult").replaceChildren();
+        $("spaceStatus").textContent=e.message;
+      }
+    }
+  }
+  $("spaceMarks").onchange=draw;
+  panel.querySelector(".spaceOptions").onchange=refresh;
+  refresh();
+}
 async function previewPlugin(item) {
   if (!item || item.disabled || get("noPlugins", false))
     throw Error("확장이 꺼져 있습니다. 확장 관리에서 켜 주세요.");
@@ -3400,6 +3467,7 @@ async function previewPlugin(item) {
     text=d.state.sliceDoc(from,to);
   if (!text) return previewNotice(item,"문서가 비어 있어요","텍스트를 입력하거나 파일을 연 뒤 ‘실행’을 눌러 주세요.");
   if (text.length > 2000000) throw Error("200만 자 이하로 선택하세요.");
+  if(isSpaceReducer(item))return previewSpaces(item,d,rev,m,from,to,text);
   const { result } = await run({ text, ops: item.steps });
   if ($("modal").open || drawer!=="plugins") return;
   if (current!==d || d.rev!==rev || !m.eq(d.state.selection.main) || !installed.includes(item) || item.disabled || get("noPlugins",false))

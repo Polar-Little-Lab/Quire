@@ -1688,3 +1688,10 @@ dialog:has(.previewPage) {width:min(740px,94vw)}
 .fileHits small {flex:none;color:var(--dim)}
 .fileHits span {min-width:0;white-space:pre-wrap;overflow-wrap:anywhere}
 .fileHits mark {background:var(--hot);color:var(--text);font-weight:650;border-radius:3px}
+#spacePreview {gap:14px}
+.spaceOptions,.spaceLegend {display:flex;align-items:center;flex-wrap:wrap;gap:6px 18px}
+.spaceOptions {margin-top:10px}
+#spacePreview .tick,#spacePreview .spaceLegend small {margin:0}
+#spacePreview .spaceMark {color:var(--blue);opacity:.85}
+#spacePreview .dialogActions {justify-content:flex-end}
+#spaceStatus {flex:1 1 230px;color:var(--dim);font-size:13px}

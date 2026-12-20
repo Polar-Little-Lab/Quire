@@ -65,3 +65,19 @@ export const sample = {
     { kind: "unique" },
   ],
 };
+
+// Offer optional cleanup only for the exact horizontal-space operation.
+// Never substitute a different recipe for an extension with a matching name.
+export function isSpaceReducer(item) {
+  const [step]=item.steps;
+  return item.steps.length===1 && step.kind==="rx" && step.rx &&
+    step.find===" {2,}" && step.replace===" ";
+}
+export function spaceSteps(item,{tabs,indent,blank}) {
+  const rx=(find,replace="")=>({kind:"rx",find,replace,rx:true,exact:true});
+  const ops=[...item.steps];
+  if(tabs)ops.push(rx(" ?\\t[ \\t]*"," "));
+  if(indent)ops.push(rx("^[ \\t]+"));
+  if(blank)ops.push(rx("^[ \\t]*\\n|^[ \\t]+$"));
+  return ops;
+}
