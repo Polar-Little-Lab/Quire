@@ -72,7 +72,7 @@ click("hint:1");assert "polar(name)" in p.inner_text("#drawer")
 click("dismiss")
 menu("language");click("apiImport");click("apiClear")
 ed.fill('<root>\n<!-- test --><p a=">">a <b/> b</p><x><![CDATA[><]]></x></root>')
-menu("extras");click("xml")
+menu("extras");p.select_option("#documentLanguage","XML");click("formatCode")
 assert '\n  <!-- test -->\n  <p a=">">a <b/> b</p>\n  <x><![CDATA[><]]></x>\n' in text(),repr(text())
 assert not errors,errors
 b.close();pw.stop()

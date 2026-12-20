@@ -2265,19 +2265,54 @@ function un64(s) {
 }
 const saves = new Map();
 const codeLanguages = ["JavaScript","TypeScript","Java","HTML","CSS","SQL"];
+const saveLanguages=[...codeLanguages,"JSON"];
+const formatLanguages=[...saveLanguages,"XML"];
+const manualLimit=lang=>["XML","JSON"].includes(lang)?2000000:200000;
+function setDocumentLanguage(name) {
+  if (!Object.hasOwn(langs,name) || current.lang===name) return;
+  current.lang=name;
+  mount();
+}
+function editingTools() {
+  const lang=current.lang, ready=formatLanguages.includes(lang);
+  const choices=[...new Set(["일반 텍스트","SQL",...formatLanguages,...Object.keys(langs).sort()])];
+  const autoReady=saveLanguages.includes(lang);
+  show("extras","내장 편집 도구",
+    '<section id="formatTools">'+
+      field("문서 언어",select("documentLanguage",choices,lang))+
+      (lang==="SQL"?field("SQL 종류",select("sqlDialect",["sql","mysql","mariadb","postgresql","plsql","transactsql","sqlite"],get("sqlDialect","sql"))):"")+
+      (ready?"":note(lang==="일반 텍스트"?"정렬할 코드의 언어를 먼저 선택하세요.":esc(lang)+" 문서는 코드 정렬을 지원하지 않습니다."))+
+      btn("formatCode","코드 정렬 · ⇧⌥F","code","primary")+
+      (ready?note("선택 영역이 없으면 문서 전체를 정렬합니다. 최대 "+(manualLimit(lang)/10000)+"만 자까지 지원합니다."):"")+
+    '</section>'+
+    (lang==="JSON"?btn("compact","JSON 압축","json"):"")+
+    (autoReady?btn("autoFormat","저장 시 정렬 · "+(get("autoFormat",false)?"켜짐":"꺼짐"),"settings","","지원하는 모든 문서를 저장할 때 전체 정렬")+
+      btn("plainSave","정렬 없이 저장","save"):"")+
+    '<hr>'+btn("transforms","문자 변환과 행 정렬","code")+
+    btn("compare","두 문서 비교","compare"),
+    "도구와 FAQ");
+  $("formatTools").querySelector('[data-op="formatCode"]').disabled=!ready;
+  $("documentLanguage").onchange=e=>{
+    setDocumentLanguage(e.target.value);
+    editingTools();
+    $("documentLanguage").focus({preventScroll:true});
+  };
+  if($("sqlDialect"))$("sqlDialect").onchange=e=>set("sqlDialect",e.target.value);
+}
 let formatterSource;
 async function formatDocument(auto=false) {
   const d=current, lang=d.lang, rev=d.rev;
   if(d.lock || d.page || d===watching || d===linkedDoc)throw Error("일반 편집 탭에서 정렬하세요.");
   const selection=d.state.selection.main;
   const {from,to}=auto || selection.empty ? {from:0,to:doc().length} : selection;
-  if(to-from>200000)throw Error("코드 정렬은 20만 자까지 지원합니다.");
+  const limit=auto?200000:manualLimit(lang);
+  if(to-from>limit)throw Error("코드 정렬은 "+limit/10000+"만 자까지 지원합니다.");
   const source=d.state.sliceDoc(from,to);
   let insert;
   if(lang==="JSON") insert=formatJSON(source,false);
   else if(lang==="XML") insert=prettyXML(source);
   else {
-    if(!codeLanguages.includes(lang)) throw Error("언어 메뉴에서 정렬할 언어를 선택하세요.");
+    if(!codeLanguages.includes(lang)) throw Error("편집 도구에서 문서 언어를 먼저 선택하세요.");
     formatterSource ??= await requestResource(native,"formatter");
     const url=URL.createObjectURL(new Blob([formatterSource],{type:"text/javascript"}));
     try {
@@ -2317,7 +2352,7 @@ async function formatDocument(auto=false) {
 }
 async function saveFormatted(as=false) {
   const target=current;
-  if(get("autoFormat",false) && [...codeLanguages,"JSON"].includes(target.lang) &&
+  if(get("autoFormat",false) && saveLanguages.includes(target.lang) &&
       !target.page && !target.lock && target!==watching && target!==linkedDoc) {
     try { await formatDocument(true); }
     catch(e){throw Error("저장 중단 · "+e.message+" · 편집 도구에서 정렬 없이 저장할 수 있습니다.");}
@@ -4651,7 +4686,7 @@ const aliases = {
   tailmenu:["로그 모니터링","tail"], switches:["공백·개행·들여쓰기 표시"],
   eolLF:["개행 변환 · LF"], eolCR:["개행 변환 · CR"], eolCRLF:["개행 변환 · CRLF"],
   maskText:["선택 영역 가리기"],language:["언어 및 사용자 정의"],paneMenu:["분할 · 복제 · 동기화"],
-  EDIT_SELECTALL:["모두 선택"],formatCode:["포맷팅","포매팅","코드 서식 정리"],
+  EDIT_SELECTALL:["모두 선택"],formatCode:["포맷팅","포매팅","코드 서식 정리","JSON 정렬","XML 들여쓰기","SQL 정렬"],
 };
 function matchesCommand(button,query) {
   const id=button.dataset.op.replace(/^(?:menu|bind):/,"");
@@ -4746,8 +4781,6 @@ async function go(cmd) {
         "setformat",
         "col",
         "macro",
-        "pretty",
-        "xml",
         "compact",
         "all",
         "one",
@@ -6631,8 +6664,7 @@ async function go(cmd) {
         break;
 
       case "lang":
-        current.lang = arg;
-        mount();
+        setDocumentLanguage(arg);
         closeDrawer();
         break;
       case "format":
@@ -6803,6 +6835,13 @@ async function go(cmd) {
         break;
       }
       case "formatCode":
+        if(!formatLanguages.includes(current.lang)){
+          editingTools();
+          $("drawer").scrollTop=0;
+          $("documentLanguage").focus();
+          $("documentLanguage").click();
+          break;
+        }
         await formatDocument();
         v().focus();
         break;
@@ -6814,25 +6853,7 @@ async function go(cmd) {
         go("extras");
         break;
       case "extras":
-        show(
-          "extras",
-          "내장 편집 도구",
-          btn("formatCode","코드 정렬 · ⇧⌥F","code") +
-          btn("autoFormat","저장 시 정렬 · "+(get("autoFormat",false)?"켜짐":"꺼짐"),"settings") +
-          btn("plainSave","정렬 없이 저장","save") +
-          field("SQL 종류",select("sqlDialect",["sql","mysql","mariadb","postgresql","plsql","transactsql","sqlite"],get("sqlDialect","sql"))) +
-          note("JavaScript, TypeScript, Java, HTML, CSS, SQL, JSON · 최대 20만 자. 저장 시에는 전체 문서를 정렬합니다.") +
-          btn("transforms", "문자 변환과 행 정렬", "code") +
-            btn("compare", "두 문서 비교", "compare") +
-            btn("pretty", "JSON 정렬", "json") +
-            btn("compact", "JSON 압축", "json") +
-            btn("xml", "XML 들여쓰기", "code") +
-            note(
-              "선택 영역이 없으면 전체 문서에 적용합니다. Mac 도구에서 별도로 프로그램을 실행할 수 있습니다.",
-            ),
-          "도구와 FAQ",
-        );
-        $("sqlDialect").onchange=e=>set("sqlDialect",e.target.value);
+        editingTools();
         break;
       case "closePreview":
       case "togglePreview":
@@ -6856,9 +6877,7 @@ async function go(cmd) {
           v().focus();
         }
         break;
-      case "pretty":
-      case "compact":
-      case "xml": {
+      case "compact": {
         let { from, to, empty } = current.state.selection.main;
         if (empty) {
           from = 0;
@@ -6870,9 +6889,9 @@ async function go(cmd) {
         change({
           from,
           to,
-          insert: k === "xml" ? prettyXML(s) : formatJSON(s, k === "compact"),
+          insert: formatJSON(s, true),
         });
-        if(k!=="xml")recordOp({kind:k});
+        recordOp({kind:k});
         break;
       }
     }
