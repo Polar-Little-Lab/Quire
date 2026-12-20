@@ -30,10 +30,12 @@ for theme in range(3):
             check_fit("#nav,#tools,#tools button")
             menu("folder")
             check_fit("#findbar,#findbar .row,#drawer,#drawer .inside")
-            for field in ["#needle","#substitute"]:
+            assert not p.locator("#findbar").is_visible()
+            p.locator("#fileReplace summary").click()
+            for field in ["#fileNeedle","#fileSub"]:
                 assert p.locator(field).bounding_box()["width"]>=155,(width,field)
             click("dismiss")
-            click("endfind")
+
         p.set_viewport_size(dict(width=780,height=510))
         menu("compare")
         p.locator('#modal button[data-op^="pair:"]').first.click()
