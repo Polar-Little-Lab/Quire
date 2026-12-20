@@ -1,5 +1,7 @@
 import {installChoices} from "./choice.js";
 installChoices()
+import {installTooltips} from "./tooltips.js";
+installTooltips(()=>shortcuts)
 import {prettyXML} from "./xmlFormat.js"
 import {readApi} from "./notepadXml.js"
 import {readMacros} from "./shortcuts.js"
@@ -189,7 +191,9 @@ const icon = (k) =>
         .join("") +
       "</svg>";
 function btn(id, text = "", ico = "", cls = "", tip = "") {
-  return `<button type="button" data-op="${id}" class="${cls}" ${tip&&tip!==text?'title="'+esc(tip)+'"':""} aria-label="${esc(tip || text)}">${icon(ico)}${text}</button>`;
+  const hint = (!text && ico) || ["case","regex","regexGuide"].includes(id) || cls === "toolCommand";
+  const attr = hint ? "data-hint" : tip && tip !== text ? 'title="'+esc(tip)+'"' : "";
+  return `<button type="button" data-op="${id}" class="${cls}" ${attr} aria-label="${esc(tip || text)}">${icon(ico)}${text}</button>`;
 }
 function select(id, opts, val) {
   const label = {colorSlot:"표시 색상",algorithm:"해시 알고리즘",backupMode:"저장 전 백업"}[id];
@@ -1446,22 +1450,12 @@ function look() {
     ["compare", "비교"],
     ["extras", "편집 도구", "json"],
   ]
-    .map(([id, label, ic]) => btn(id, "<span>"+esc(label)+"</span>", ic || id, "", label))
+    .map(([id, label, ic]) => btn(id, "<span>"+esc(label)+"</span>", ic || id, "toolCommand", label))
     .join("");
   syncWindowChrome();
-  updateTooltips()
   set("prefs", pref);
   mount();
 }
-function updateTooltips(){
-  for(const button of document.querySelectorAll("#tools button, #findbar .regexGuide")){
-    const label=button.querySelector("span")
-    if(label&&getComputedStyle(label).display==="none")button.title=button.getAttribute("aria-label")
-    else button.removeAttribute("title")
-  }
-}
-new ResizeObserver(updateTooltips).observe($("findbar"))
-window.addEventListener("resize",updateTooltips)
 system.onchange = look;
 function gotoLine(n) {
   if (!n) return;

@@ -1564,3 +1564,38 @@ select[aria-expanded=true] {outline:2px solid var(--blue);outline-offset:1px}
   .shortcutTable :is(th,td) {padding:8px}
   .appearance .settings {padding-inline:var(--panel-x)}
 }
+
+#commandHint {
+  position: fixed;
+  z-index: 10000;
+  pointer-events: none;
+  display: grid;
+  grid-template-columns: auto auto;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 16px;
+  width: max-content;
+  max-width: min(292px, 100vw - 16px);
+  padding: 9px 12px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--bg);
+  color: var(--text);
+  box-shadow: 0 4px 16px var(--shade);
+  font-size: 13px;
+  line-height: 1.5;
+  text-align: left;
+  white-space: normal;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+#commandHint strong {font-weight: 600}
+#commandHint kbd {
+  justify-self: end;
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: var(--bar);
+  color: var(--blue);
+  font: 500 12px/1.5 system-ui;
+}
+#commandHint span {grid-column: 1/-1; color: var(--dim)}
