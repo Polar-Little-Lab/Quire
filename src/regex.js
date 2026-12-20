@@ -22,7 +22,7 @@ export function pattern(source, exact = true) {
         const classes={alpha:"\\p{L}", alnum:"\\p{L}\\p{N}", digit:"0-9",
           lower:"\\p{Ll}", upper:"\\p{Lu}", blank:h, space:"\\s", word:"\\p{L}\\p{M}\\p{N}_",
           xdigit:"0-9A-Fa-f", cntrl:"\\p{Cc}", punct:"\\p{P}\\p{S}"};
-        if(!Object.hasOwn(classes,match[1]))throw Error("지원하지 않는 POSIX 문자 클래스입니다.");
+        if(!Object.hasOwn(classes,match[1]))throw Error("지원하지 않는 문자 그룹입니다. 숫자를 찾으려면 [[:digit:]]을 사용하세요.");
         out+=classes[match[1]]; i+=match[0].length-1;continue;
       }
     }

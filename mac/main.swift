@@ -412,11 +412,11 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMess
                 if task.terminationStatus == 0 {
                     reply["data"] = try JSONSerialization.jsonObject(with:bytes)
                 } else {
-                    reply["error"] = task.terminationStatus == 3 ? "검색 결과가 너무 많습니다." : "Boost 정규식과 치환식을 확인하세요. 실행 제한은 3초입니다."
+                    reply["error"] = task.terminationStatus == 3 ? "검색 결과가 너무 많습니다." : "고급 정규식의 찾기와 바꾸기 내용을 확인하세요. 검색이 오래 걸린다면 범위를 줄여 보세요."
                 }
             } catch {
                 if task.isRunning { task.terminate() }
-                reply["error"] = "Boost 검색을 완료하지 못했습니다."
+                reply["error"] = "고급 정규식 검색을 완료하지 못했습니다."
             }
             let response = reply
             DispatchQueue.main.async { self.send(response) }

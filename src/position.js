@@ -19,7 +19,7 @@ export function bytePosition(text,encoding,eol,offset){
   }
  }
  if(bytes===offset)return pos
- throw Error("파일 범위 또는 BOM 위치를 확인하세요.")
+ throw Error("파일 범위를 벗어났거나 파일 시작의 인코딩 표시(BOM) 안에 있는 위치입니다.")
 }
 export function columnPosition(line,column){
  if(!Number.isSafeInteger(column)||column<1)throw Error("열은 1부터 시작합니다.")
