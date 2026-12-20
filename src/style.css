@@ -1839,3 +1839,8 @@ button:disabled {opacity:.5;cursor:not-allowed}
 #diskHistory .pathRow small {direction:rtl;text-align:left;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;unicode-bidi:plaintext}
 #restoreList {display:grid;grid-template-columns:minmax(0,1fr);gap:4px}
 #restoreList svg {flex:none}
+
+.syntaxTable.guideComparison tr>:nth-child(2) {width:37%}
+.guideComparison td {white-space:pre-wrap;word-break:normal;font-family:monospace}
+.guideComparison td:last-child {background:var(--tint)}
+.guideComparison tbody th {font-weight:550}

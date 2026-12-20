@@ -131,5 +131,89 @@ with sync_playwright() as pw:
     page.locator("#documentLanguage").evaluate("el=>el.blur()")
     above=round(action("formatCode").bounding_box()["y"]-page.locator("#formatTools").bounding_box()["y"])+10
     capture("formatSQL","formatCode",335,above+50,above,785)
+    action('dismiss').click()
+
+    # Only synthetic documents are captured. Keep the same fixtures as the guide tables.
+    def sample_file(name,text):
+        page.evaluate("""p=>window.quireReceive(p)""",dict(op="open",name=name,token=name,
+            data=base64.b64encode(text.encode()).decode()))
+        assert editor.inner_text()==text
+    def menu(op):
+        action('more').click()
+        action('menu:'+op).click()
+    def panel(name,target,top=12,bottom=12):
+        target=action(target) if isinstance(target,str) else target
+        capture(name,target,335,round(target.bounding_box()['height'])+top+bottom,top,785)
+
+    sample_file("도시.txt","서울\n부산\n대구")
+    editor.focus()
+    page.keyboard.press('Meta+a')
+    page.keyboard.press('Meta+Alt+c')
+    panel('columnMode',page.locator('#colmode'),38)
+    for index,(op,value,expected) in enumerate([
+        ('앞에 추가','KR-','KR-서울\nKR-부산\nKR-대구'),
+        ('뒤에 추가','시','서울시\n부산시\n대구시'),
+        ('번호 매기기','1','001 서울\n002 부산\n003 대구'),
+        ('내용 교체','확인','확인\n확인\n확인')]):
+        page.select_option('#colmode',label=op)
+        page.fill('#colvalue',value)
+        if op=='번호 매기기':page.fill('#widthNum','3')
+        page.locator('#colvalue').evaluate('e=>e.blur()')
+        assert page.inner_text('#colprev')==expected
+        top=round(action('applyCol').bounding_box()['y']-page.locator('#colmode').bounding_box()['y'])+34
+        capture('column'+str(index),'applyCol',335,top+49,top,785)
+        action('applyCol').click()
+        assert editor.inner_text()==expected
+        page.keyboard.press('Meta+z')
+        assert editor.inner_text()=="서울\n부산\n대구"
+        if index!=3:
+            page.keyboard.press('Meta+a')
+            page.keyboard.press('Meta+Alt+c')
+
+    menu('project1')
+    page.fill('#projectName','지역 자료')
+    page.press('#projectName','Enter')
+    panel('projectAdd','projectAdd',78,51)
+    action('projectAdd').click()
+    action('projectSearch').click()
+    panel('projectScope',page.locator('#scope'),38)
+    action('dismiss').click()
+    menu('macro')
+    panel('record','record',12,12)
+    action('record').click()
+    action('trim').click()
+    action('record').click()
+    panel('macroPlay','macroPlay',91,55)
+    action('dismiss').click()
+    action('split').click()
+    capture('addRight','addRight',510,145,12)
+    action('hide').click()
+    action('settings').click()
+    capture('recovery','menu:recovery',516,87,20)
+    action('menu:recovery').click()
+    panel('restore','browseRecovery',57)
+    action('dismiss').click()
+    menu('tailmenu')
+    panel('follow','starttail',12)
+    action('dismiss').click()
+    sample_file('상품.json','{"id":1}')
+    page.locator('.readPanel article').wait_for()
+    capture('jsonApply','applyJSON',316,121,10,804)
+    action('applyJSON').click()
+    assert editor.inner_text()=='{\n  "id": 1\n}'
+    action('closePreview').click()
+    sample_file('날짜.txt','2026-12-20')
+    page.keyboard.press('Meta+Alt+f')
+    if not page.locator('[data-op=regex]').evaluate('e=>e.classList.contains("chosen")'):
+        action('regex').click()
+    page.fill('#needle','([0-9]{4})-([0-9]{2})-([0-9]{2})')
+    page.fill('#substitute','$3/$2/$1')
+    page.locator('#substitute').evaluate('e=>e.blur()')
+    rect=page.locator('#findbar').bounding_box()
+    capture('dateApply','all',round(rect['width']),round(rect['height']),
+            round(action('all').bounding_box()['y']-rect['y']),round(rect['x']))
+    page.once("dialog",lambda d:d.accept())
+    action('all').click()
+    page.locator('.cm-line',has_text='20/12/2026').wait_for()
     browser.close()
 Path('src/guideShots.json').write_text(json.dumps(shots,indent=1)+'\n')

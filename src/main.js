@@ -126,7 +126,7 @@ import {
 import { encode, decode, encodings, ends } from "./codec.js";
 import { apply, formatJSON } from "./core.js";
 import { regexGuide } from "./regexGuide.js";
-import { illustratedPath, cursorGuide, changeGuide } from "./visualGuide.js";
+import { guideExamples, illustratedPath, cursorGuide, changeGuide } from "./visualGuide.js";
 import { guide, shortcutGroups } from "./guide.js";
 import { commandIcons } from "./commandIcons.js";
 const icons = {
@@ -1885,9 +1885,9 @@ function help(page="기본과 단축키", query="") {
   const title=n=>n==="정규식 기준"?"정규식 가이드":n
   const links=[first,...Object.keys(guide).filter(n=>n!==first)].map(n=>
     btn("help:"+n,title(n),"book",n===page?"chosen":"")).join("")
-  const body=page==="다중 커서" ? cursorGuide(btn("multiKeys","다중 커서 단축키 보기","cmd","guideJump")) :
-    page==="다중 변경" ? changeGuide(btn("changeKeys","다중 변경 단축키 보기","cmd","guideJump")) :
-    (page===first ? shortcutGuide() : illustratedPath(page)) +
+  const body=page==="다중 커서" ? cursorGuide(btn("multiKeys","다중 커서 단축키 보기","cmd","guideJump")) + guideExamples(page) :
+    page==="다중 변경" ? changeGuide(btn("changeKeys","다중 변경 단축키 보기","cmd","guideJump")) + guideExamples(page) :
+    (page===first ? shortcutGuide() : illustratedPath(page)) + guideExamples(page) +
     (page==="정규식 기준" ? regexGuide() : guide[page].map(([t,b])=>"<h4>"+esc(t)+"</h4>"+note(esc(b))).join(""))
   const related=relatedGuides[page]
   const footer=related ? '<nav class="relatedGuides" aria-label="관련 가이드"><span>관련 가이드</span>'+

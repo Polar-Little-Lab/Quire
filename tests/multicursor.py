@@ -5,8 +5,8 @@ p.goto(Path('dist/Quire.html').resolve().as_uri())
 press=p.keyboard.press
 click("help")
 field=p.locator("#shortcutQuery")
-assert p.locator(".shortcutTable kbd").count()==107
-assert p.locator(".shortcutTable tbody tr").count()==95
+assert p.locator(".shortcutTable kbd").count()==108
+assert p.locator(".shortcutTable tbody tr").count()==96
 for term,label in [("Ctrl+V","아래 페이지"),("Alt+I","후보 열기"),("Cmd+End","문서 끝")]:
     field.fill(term)
     assert label in p.inner_text("#shortcutList"),term
@@ -18,6 +18,8 @@ field.fill("없는 명령")
 assert "없습니다" in p.inner_text("#shortcutList")
 pages=p.locator('.lesson aside button').evaluate_all('xs=>xs.map(x=>x.dataset.op)')
 assert len(pages)==13
+import json
+pictures=set()
 paragraphs=set()
 for op in pages:
     click(op)
@@ -26,6 +28,7 @@ for op in pages:
         return a.length && a.every(x=>x.complete&&x.naturalWidth>0)}''')
     assert p.locator('.lessonbody').evaluate('x=>x.scrollWidth<=x.clientWidth+1'),op
     body=p.locator(".lessonbody")
+    pictures.update(body.locator(".guideSteps img").evaluate_all("imgs=>imgs.map(i=>i.src.split(',')[1])"))
     texts=body.locator("p, h4").all_text_contents()
     assert not paragraphs.intersection(texts),op
     paragraphs.update(texts)
@@ -43,6 +46,7 @@ for op in pages:
         click(target)
         assert p.locator(".lesson aside [aria-current]").get_attribute("data-op") == target.replace("guideJump:","help:")
         click(op)
+assert pictures=={v[2] for v in json.loads(Path("src/guideShots.json").read_text()).values()}
 click("help:열 편집")
 click("guideJump:다중 커서")
 click("multiKeys")
