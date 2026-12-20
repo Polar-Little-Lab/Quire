@@ -1,3 +1,4 @@
+import {readMacros} from "./shortcuts.js"
 import {parseCatalog,verifyPackage,acceptResource,requestResource} from "./market.js";
 import { catalog, rows as pluginRows } from "./catalog.js";
 import {checkShortcuts} from "./shortcutCheck.js";
@@ -14,7 +15,7 @@ import { visualMarks, revealRange, foldLevel, hideLines } from "./visual.js";
 import { cmds, algorithms, checksum, occurrences } from "./commands.js";
 import { highlightWhitespace } from "@codemirror/view";
 import { validatePlugin, newer } from "./plugins.js";
-import { builtins, extensions, customLanguage, outline } from "./languages.js";
+import { builtins, extensions, groupTags, customLanguage, outline } from "./languages.js";
 import {
   autocompletion,
   completeAnyWord,
@@ -260,7 +261,7 @@ let docs = [],
   activeLesson = 0,
   taskSerial = 0;
 async function replayBoost(p){
-  let text=p.text, pos=p.cursor, completed=0, stopped=false
+  let text=p.text, pos=p.cursor, anchor=p.anchor, completed=0, stopped=false
   const until=p.repeat==="end", count=until?10000:p.repeat??1
   const cancel=()=>{stopped=true}
   workers.add(cancel)
@@ -274,18 +275,18 @@ async function replayBoost(p){
         if(i*p.ops.length>=1000)throw Error("Boost 혼합 매크로는 최대 1,000단계입니다.")
         if(op.rx&&op.boost){
           text=apply(text,(await run({...op,text})).result)
-          if(pos!=null)pos=Math.min(pos,text.length)
+          if(pos!=null)anchor=pos=Math.min(pos,text.length)
         }else{
-          const {result}=await run({text,ops:[op],cursor:pos,repeat:1})
+          const {result}=await run({text,ops:[op],cursor:pos,anchor,repeat:1})
           if(pos==null)text=result
-          else {text=result.text;pos=result.pos}
+          else {text=result.text;pos=result.pos;anchor=result.anchor}
         }
         if(stopped||text.length>16000000)throw Error("재생 중지 또는 결과 크기 초과")
       }
       completed++
       if(until&&text.length-pos>=remaining)break
     }
-    return {result:pos==null?text:{text,pos,completed}}
+    return {result:pos==null?text:{text,pos,anchor,completed}}
   } finally {workers.delete(cancel);if(macroAbort===cancel)macroAbort=null}
 }
 let workers = new Set(),macroAbort=null;
@@ -391,6 +392,15 @@ function fontRule(font) {
 }
 const style = (d) =>
   HighlightStyle.define([
+    ...groupTags.map((tag,i)=>{
+      const st=custom.find(x=>x.name===d.lang)?.styles?.[i]||{}
+      return {tag,...tokenStyle(d,"kw"),
+        ...(st.fgColor?{color:"#"+st.fgColor}:{}),
+        ...(st.bgColor?{backgroundColor:"#"+st.bgColor}:{}),
+        ...(st.fontStyle&1?{fontWeight:"bold"}:{}),
+        ...(st.fontStyle&2?{fontStyle:"italic"}:{}),
+        ...(st.fontStyle&4?{textDecoration:"underline"}:{})}
+    }),
     {
       tag: [t.keyword, t.modifier, t.operatorKeyword, t.controlKeyword],
       ...tokenStyle(d, "kw"),
@@ -1897,6 +1907,8 @@ function macroPane() {
           btn("macroPlay", "재생", "play", "primary") +btn("macroEnd","문서 끝까지")+btn("macroCancel","재생 중지")+
           btn("macroSave", "이름으로 저장", "save")
         : "") +
+      field("Notepad++ 매크로 가져오기",'<input type="file" id="macroXML" accept=".xml">')+
+      note("shortcuts.xml에서 편집 동작만 읽습니다. 단축키는 직접 지정하세요.")+
       "<h4>저장한 매크로</h4>" +
       macros
         .map(
@@ -1910,9 +1922,25 @@ function macroPane() {
       note("검색식과 입력값이 로컬 설정에 저장됩니다."),
     "반복 작업",
   );
+  $("macroXML").onchange=async e=>{
+    const file=e.target.files[0]
+    if(!file)return
+    try{
+      if(file.size>1048576)throw Error("1 MiB 이하의 XML을 선택하세요.")
+      const {items,skipped}=readMacros(await file.text(),macros)
+      const summary=items.map(m=>m.name+" · "+m.ops.length+"단계").join("\n")+
+        (skipped.length?"\n제외 "+skipped.length+"개\n"+skipped.join("\n"):"")
+      if(!items.length){alert(summary);return}
+      if(!confirm("매크로 "+items.length+"개를 로컬에 저장할까요? 가져온 동작은 자동 실행되지 않습니다.\n"+summary))return
+      const next=macros.concat(items)
+      localStorage.setItem("quire.macros",JSON.stringify(next))
+      macros=next
+      macroPane()
+    }catch(err){toast(err.message)}
+  }
 }
 const opName = (o) =>
-  o.kind==="menuDelete"?"메뉴 삭제 · 재생 시 앞쪽 2글자 삭제":o.kind==="transform"?transforms.find(x=>x[0]===o.id)?.[1]||o.id:o.kind === "input"
+  o.kind==="sci"?(o.id||"Scintilla "+o.code+(o.value?" · "+o.value:"")):o.kind==="menuDelete"?"메뉴 삭제 · 재생 시 앞쪽 2글자 삭제":o.kind==="transform"?transforms.find(x=>x[0]===o.id)?.[1]||o.id:o.kind === "input"
     ? "입력 " + o.text.length + "자 · 삭제 " + o.remove + "자"
     : o.kind === "motion"
       ? "커서 이동 " + o.lines + "행 · " + o.delta + "열"
@@ -1926,12 +1954,12 @@ const opName = (o) =>
 async function play(list, times = 1) {
   if(current.lock||current.page||current===watching)throw Error("일반 편집 문서에서만 재생할 수 있습니다.")
   if(times==="end"){
-    if(!list.some(x=>x.kind==="motion"||x.kind==="input"||x.kind==="menuDelete"))return play(list,1)
+    if(!list.some(x=>x.kind==="sci"||x.kind==="motion"||x.kind==="input"||x.kind==="menuDelete"))return play(list,1)
     const d=current,base=d.state
-    const {result:r}=await run({text:base.doc.toString(),ops:list,cursor:base.selection.main.head,repeat:times})
+    const {result:r}=await run({text:base.doc.toString(),ops:list,cursor:base.selection.main.head,anchor:base.selection.main.anchor,repeat:times})
     if(d!==current||doc()!==base.doc)throw Error("문서가 바뀌었습니다.")
     if(r.text!==doc().toString())change({from:0,to:doc().length,insert:r.text})
-    v().dispatch({selection:{anchor:r.pos},scrollIntoView:true})
+    v().dispatch({selection:{anchor:r.anchor,head:r.pos},scrollIntoView:true})
     toast(r.completed+"회 완료 · 문서 끝, 진행 없음 또는 반복 상한에서 중단")
     return
   }
@@ -1942,20 +1970,20 @@ async function play(list, times = 1) {
     times * list.length > 100000
   )
     throw Error("반복 횟수를 줄이세요. 최대 1만 회, 총 10만 동작입니다.");
-  if (list.some((x) => ["motion", "input", "menuDelete"].includes(x.kind))) {
+  if (list.some((x) => ["sci", "motion", "input", "menuDelete"].includes(x.kind))) {
     const target = current,
       base = target.state,
       { result } = await run({
         text: base.doc.toString(),
         ops: list,
-        cursor: base.selection.main.head,
+        cursor: base.selection.main.head,anchor:base.selection.main.anchor,
         repeat: times,
       });
     if (target !== current || doc() !== base.doc)
       throw Error("본문이 바뀌어 중단했습니다.");
     change({ from: 0, to: doc().length, insert: result.text });
     v().dispatch({
-      selection: { anchor: Math.min(result.pos, doc().length) },
+      selection: { anchor:result.anchor,head:result.pos },
       scrollIntoView: true,
     });
     return;
@@ -2958,15 +2986,26 @@ function userLang(name,saved = custom.find((x) => x.name === name),warnings=[]) 
           esc(saved?.words || "") +
           "</textarea>",
       ) +
+      '<details><summary>키워드 그룹과 스타일</summary>'+
+      Array.from({length:8},(_,i)=>
+        (i?field("키워드 "+(i+1),'<textarea rows="2" id="group'+i+'">'+esc(saved?.groups?.[i-1]||"")+'</textarea>'):"")+
+        check("prefix"+i,(i+1)+"그룹 · 접두사 일치",saved?.prefixes?.[i])+
+        field("글자색 · 6자리 HEX",'<input id="fg'+i+'" maxlength="6" placeholder="테마 기본값" value="'+esc(saved?.styles?.[i]?.fgColor||"")+'">')
+      ).join("")+'</details>'+
+      '<details><summary>문자열과 주석 옵션</summary>'+
+      Array.from({length:8},(_,i)=>field((i+1)+"번 경계 · 이스케이프 문자",'<input id="escape'+i+'" maxlength="8" value="'+esc(saved?.escapes?.[i]??"\\")+'">')).join("")+
+      [["continuation","주석 이어쓰기"],["commentEnd","한 줄 주석 종료"],["foldMiddle","접기 중간 단어"]].map(([k,label])=>field(label,'<input id="'+k+'" value="'+esc(saved?.[k]||"")+'">')).join("")+'</details>'+
       [["operators","연산자 · 공백으로 구분"],["blockOpen","블록 주석 시작"],["blockClose","블록 주석 끝"],["open","문자열 시작"],["close","문자열 끝"],["foldOpen","접기 시작 단어"],["foldClose","접기 끝 단어"]].map(([k,title])=>field(title,'<input id="lang'+k+'" value="'+esc(saved?.[k]||"")+'">')).join("")+
       field("추가 문자열 경계 · 한 줄에 한 쌍",'<textarea id="langExtra" rows="2" placeholder="« »">'+esc(saved?.extraPairs||"")+'</textarea>')+
       check("langInsensitive","대소문자 무시",saved?.insensitive)+
       field("Notepad++ 사용자 언어 가져오기",'<input type="file" accept=".xml" id="langXML">')+
-      note("키워드 그룹은 합쳐집니다. 한 줄·블록 주석, 최대 8쌍의 문자열 경계와 행 첫 단어 기준 접기를 지원합니다.")+
+      note("키워드 8그룹의 글자색과 접두사 규칙을 설정할 수 있습니다. 한 줄·블록 주석, 최대 8쌍의 문자열 경계와 행 첫 단어 기준 접기를 지원합니다.")+
       (warnings.length?note("제외된 규칙 · "+esc(warnings.join(", "))):"")+
       action("saveLang", "저장 및 적용") +btn("exportLang","XML 내보내기")+
       "</div>",
   );
+  $("langXML")._styles=saved?.styles
+  $("langXML")._rules={numbers:saved?.numbers,fold2:saved?.fold2}
   $("langXML").onchange=async e=>{
    const file=e.target.files[0];if(!file)return
    try{
@@ -6187,6 +6226,18 @@ async function go(cmd) {
       case "saveLang": {
         const item = {
           ...Object.fromEntries(["operators","open","close","foldOpen","foldClose","blockOpen","blockClose"].map(key=>[key,$("lang"+key).value.trim()])),
+          ...$("langXML")._rules,
+          groups:Array.from({length:7},(_,i)=>$("group"+(i+1)).value.trim()),
+          prefixes:Array.from({length:8},(_,i)=>$("prefix"+i).checked),
+          styles:Array.from({length:8},(_,i)=>{
+            const style={...$("langXML")._styles?.[i]},fg=$("fg"+i).value.trim()
+            if(fg&&!/^[a-f\d]{6}$/i.test(fg))throw Error("글자색은 6자리 HEX로 입력하세요.")
+            if(fg)style.fgColor=fg
+            else delete style.fgColor
+            return style
+          }),
+          escapes:Array.from({length:8},(_,i)=>$("escape"+i).value.trim()),
+          continuation:$("continuation").value.trim(),commentEnd:$("commentEnd").value.trim(),foldMiddle:$("foldMiddle").value.trim(),
           extraPairs:$("langExtra").value.trim(),
           insensitive:$("langInsensitive").checked,
           name: $("langName").value.trim(),
@@ -6198,14 +6249,14 @@ async function go(cmd) {
           !/^[\p{L}\d _+.#-]{1,32}$/u.test(item.name) ||
           !item.ext.split(/\s+/).every((x) => /^[\w-]+$/.test(x)) ||
           item.ext.length > 255 ||
-          !item.words
+          (!item.words&&!item.groups.some(Boolean)&&!item.comment&&!item.open&&!item.blockOpen&&!item.operators&&!item.foldOpen)
         )
           throw Error("이름, 확장자, 키워드를 확인하세요.");
         if (item.name in langs && !custom.some((x) => x.name === item.name))
           throw Error("다른 언어 이름을 사용하세요.");
         parseExtraPairs(item.extraPairs);
         if(!!item.blockOpen!==!!item.blockClose || /\s/.test(item.blockOpen+item.blockClose) || item.blockOpen.length>32 || item.blockClose.length>32) throw Error("블록 주석 시작과 끝을 확인하세요.");
-        if(!!item.open!==!!item.close||!!item.foldOpen!==!!item.foldClose||/\s/.test(item.open+item.close)||item.operators.length>1024||item.words.length>65536||item.comment.length>8)throw Error("경계 쌍과 규칙 길이를 확인하세요.")
+        if(!!item.open!==!!item.close||!!item.foldOpen!==!!item.foldClose||/\s/.test(item.open+item.close)||item.operators.length>1024||item.words.length+item.groups.join("").length>65536||item.comment.length>8)throw Error("경계 쌍과 규칙 길이를 확인하세요.")
         if(k==="exportLang"){
          const json=writeLanguage(item)
          if(native)native.postMessage({op:"saveConfig",language:true,json})

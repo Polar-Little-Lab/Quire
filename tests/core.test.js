@@ -191,3 +191,11 @@ test("JSON macro keeps large numbers and duplicate keys",()=>{
   const text='{"a":9007199254740993,"a":2}';
   assert.equal(macro(text,[{kind:"pretty"},{kind:"compact"}]),text);
 });
+
+test("Scintilla macro selection, surrogate pairs and line edits",()=>{
+  const sci=code=>({kind:"sci",code})
+  const r=replay("😀hello\nworld",[2306,2315,2341,2314,2329].map(sci),0,1)
+  assert.equal(r.text,"😀HELLO\n\nworld")
+  assert.equal(replay("한😀글",[sci(2326)],3,1).text,"한글")
+  assert.equal(replay("ab",[{kind:"sci",code:2170,value:"X"}],2,1,0).text,"X")
+})

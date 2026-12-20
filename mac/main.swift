@@ -374,7 +374,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMess
         }
     }
     private var runningTool:Process?
-    // The editor can only request our index, a versioned package or the local worker.
+    // Run bounded local searches outside the UI process.
     private let searchQueue: OperationQueue = {
         let queue = OperationQueue()
         queue.maxConcurrentOperationCount = 2
@@ -391,6 +391,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMess
         let exact = (p["exact"] as? Bool ?? true) ? 1 : 0
         searchQueue.addOperation {
             let task = Process(), input = Pipe(), output = Pipe()
+            _ = fcntl(input.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1)
             task.executableURL = Bundle.main.bundleURL.appendingPathComponent("Contents/MacOS/QuireRegex")
             task.standardInput = input
             task.standardOutput = output

@@ -1,3 +1,5 @@
+import {Tag} from "@lezer/highlight"
+export const groupTags=Array.from({length:8},()=>Tag.define())
 import {parseExtraPairs} from "./notepadXml.js";
 import { specs, modeFor } from "./modes.js";
 import { StreamLanguage, foldService } from "@codemirror/language";
@@ -145,7 +147,7 @@ for (const [name, ext] of Object.entries({
   for (const x of ext.split(" ")) extensions.set(x, name);
 }
 export function customLanguage({
-  words,
+  words, numbers={},fold2=[],groups=[], prefixes=[], escapes, continuation,commentEnd,foldMiddle="",
   comment, blockOpen, blockClose, extraPairs,
   operators = "",
   open,
@@ -159,14 +161,28 @@ export function customLanguage({
     .split(/\s+/)
     .filter(Boolean)
     .sort((a, b) => b.length - a.length);
-  const keywords = new Set(words.split(/[\s,]+/).map(norm));
+  const keywords = new Map(), prefixSets=new Map()
+  ;[words,...groups].forEach((list,i)=>{
+    for(const word of norm(list).split(/[\s,]+/).filter(Boolean)){
+      if(!keywords.has(word))keywords.set(word,i)
+      if(prefixes[i]){
+        if(!prefixSets.has(word.length))prefixSets.set(word.length,new Map())
+        prefixSets.get(word.length).set(word,i)
+      }
+    }
+  })
+  const numericParts=(a,b)=>[a,b].join(" ").split(/\s+/).filter(Boolean).sort((a,b)=>b.length-a.length)
+  const beforeNumber=numericParts(numbers.prefix1,numbers.prefix2), afterNumber=numericParts(numbers.suffix1,numbers.suffix2)
   const quotes = [...(open && close ? [[open,close]] : []), ...parseExtraPairs(extraPairs)]
-    .sort((a,b)=>b[0].length-a[0].length);
+    .map(([start,end],i)=>({start,end,escape:escapes?.[i]??"\\"}))
+    .sort((a,b)=>b.start.length-a.start.length);
   const mode = StreamLanguage.define({
-    startState:()=>({block:false}),
+    tokenTable:Object.fromEntries(groupTags.map((tag,i)=>["udl"+i,tag])),
+    startState:()=>({block:false,quote:null,line:false}),
+    blankLine(state){state.line=false},
     token(s,state) {
-      if (!state.block && s.eatSpace()) return null;
-      if (state.block || (blockOpen && blockClose && s.match(blockOpen))) {
+      if (!state.block&&!state.quote&&!state.line&&s.eatSpace()) return null;
+      if (state.block || (!state.quote&&!state.line&&blockOpen && blockClose && s.match(blockOpen))) {
         state.block=true;
         while(!s.eol()) {
           if(s.match(blockClose)){state.block=false;break;}
@@ -174,45 +190,68 @@ export function customLanguage({
         }
         return "comment";
       }
-      if (comment && s.match(comment)) {
-        s.skipToEnd();
+      if (state.line||(!state.quote&&comment && s.match(comment))) {
+        state.line=false
+        if(commentEnd){
+          while(!s.eol()) {if(s.match(commentEnd))return "comment";s.next()}
+        } else s.skipToEnd()
+        state.line=!!continuation&&s.current().endsWith(continuation)
         return "comment";
       }
-      const quote=quotes.find(([start])=>s.match(start));
+      const quote=state.quote||quotes.find(q=>s.match(q.start));
       if (quote) {
-        while (!s.eol() && !s.match(quote[1])) {
-          if (s.next() === "\\" && !s.eol()) s.next();
+        state.quote=quote
+        while (!s.eol()) {
+          if(quote.escape&&s.match(quote.escape)){if(!s.eol())s.next();continue}
+          if(s.match(quote.end)){state.quote=null;break}
+          s.next()
         }
         return "string";
       }
+      const prefix=beforeNumber.find(x=>s.match(x,false,insensitive))
+      if(prefix){
+        const pos=s.pos
+        s.match(prefix,true,insensitive)
+        if(s.match(/^[a-fA-F0-9]+/)){
+          afterNumber.some(x=>s.match(x,true,insensitive))
+          return "number"
+        }
+        s.pos=pos
+      }
       if (ops.some((op) => s.match(op))) return "operator";
       if (s.match(/^(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')/)) return "string";
-      if (s.match(/^\d+(?:\.\d+)?/)) return "number";
+      if (s.match(/^\d+(?:\.\d+)?/)) {afterNumber.some(x=>s.match(x,true,insensitive));return "number"}
       const word = s.match(/^[\p{L}_$][\p{L}\p{N}_$]*/u);
-      if (word) return keywords.has(norm(word[0])) ? "keyword" : null;
+      if(word){
+        const key=norm(word[0])
+        let group=keywords.get(key)??8
+        for(const [n,set] of prefixSets)if(n<key.length)group=Math.min(group,set.get(key.slice(0,n))??8)
+        return group===8?null:"udl"+group
+      }
       s.next();
       return null;
     },
   });
-  if (!foldOpen || !foldClose) return () => mode;
+  const services=[[foldOpen,foldMiddle,foldClose],fold2].filter(([a,,b])=>a&&b).map(([foldOpen,foldMiddle,foldClose])=>{
   const starts = new Set(norm(foldOpen).split(/\s+/)),
+    middle=new Set(norm(foldMiddle).split(/\s+/).filter(Boolean)),
     ends = new Set(norm(foldClose).split(/\s+/));
   const token = (line) => norm(line.text.trimStart().split(/\s+/, 1)[0]);
-  return () => [
-    mode,
-    foldService.of((state, from, to) => {
+  return foldService.of((state, from, to) => {
       const first = state.doc.lineAt(from);
-      if (!starts.has(token(first))) return null;
+      if (!starts.has(token(first))&&!middle.has(token(first))) return null;
       let depth = 1;
       for (let n = first.number + 1; n <= state.doc.lines; n++) {
         const word = token(state.doc.line(n));
+        if(depth===1&&middle.has(word))return {from:to,to:state.doc.line(n-1).to}
         if (starts.has(word)) depth++;
         else if (ends.has(word) && !--depth)
           return { from: to, to: state.doc.line(n).to };
       }
       return null;
-    }),
-  ];
+    })
+  })
+  return () => [mode,...services]
 }
 export function outline(doc) {
   const results = [];

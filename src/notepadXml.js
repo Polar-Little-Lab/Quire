@@ -29,7 +29,7 @@ export function readLanguage(xml) {
   const delimiters = group("Delimiters");
   const pairs = Array.from({ length: 8 }, (_, i) => [
     part(delimiters, i * 3),
-    part(delimiters, i * 3 + 2),
+    part(delimiters, i * 3 + 2),part(delimiters,i*3+1),
   ]).filter(([a, b]) => a && b);
   const warnings = [];
 
@@ -37,25 +37,41 @@ export function readLanguage(xml) {
   if (
     [...lists].some(
       ([k, v]) =>
-        v && /^(Folders in comment|Folders in code2|Numbers,)/.test(k),
+        v && /^(Folders in comment|Numbers, (?!prefix[12]$|suffix[12]$))/.test(k),
     )
   )
-    warnings.push("추가 접기·숫자 규칙");
-  if (el.querySelector("Styles")) warnings.push("개별 스타일");
+    warnings.push("주석 안의 접기 또는 추가 숫자 규칙");
+  const styles=Array.from({length:8},()=>({}))
+  const prefix=el.querySelector("Prefix")
+  for(const node of el.querySelectorAll("WordsStyle")){
+    const m=/^KEYWORDS([1-8])$/i.exec(node.getAttribute("name"))
+    if(!m){if(!warnings.includes("키워드 외 스타일"))warnings.push("키워드 외 스타일");continue}
+    const style=styles[+m[1]-1]
+    for(const k of ["fgColor","bgColor"]){
+      const color=node.getAttribute(k)
+      if(/^[a-f\d]{6}$/i.test(color))style[k]=color
+    }
+    style.fontStyle=Number(node.getAttribute("fontStyle"))&7
+  }
   return {
     warnings,
     item: {
       name: el.getAttribute("name") || "",
       ext: el.getAttribute("ext") || "",
-      words: [...lists]
-        .filter(([key]) => /^Keywords[1-8]$/.test(key))
-        .map(([, v]) => v)
-        .join(" ")
-        .trim(),
+      words: group("Keywords1"),
+      groups:Array.from({length:7},(_,i)=>group("Keywords"+(i+2))),
+      styles,
+      prefixes:styles.map((_,i)=>prefix?.getAttribute("Keywords"+(i+1))==="yes"),
+      escapes:pairs.map(x=>x[2]),
+      continuation:part(group("Comments"),1),
+      commentEnd:part(group("Comments"),2),
+      fold2:["open","middle","close"].map(k=>group("Folders in code2, "+k)),
+      numbers:Object.fromEntries(["prefix1","prefix2","suffix1","suffix2"].map(k=>[k,group("Numbers, "+k)])),
+      foldMiddle:group("Folders in code1, middle"),
       comment: part(group("Comments"), 0),
       blockOpen: part(group("Comments"), 3),
       blockClose: part(group("Comments"), 4),
-      extraPairs:pairs.slice(1).map(x=>x.join(" ")).join("\n"),
+      extraPairs:pairs.slice(1).map(x=>x.slice(0,2).join(" ")).join("\n"),
       operators: [group("Operators1"), group("Operators2")].join(" ").trim(),
       open: pairs[0]?.[0] || "",
       close: pairs[0]?.[1] || "",
@@ -84,11 +100,16 @@ export function writeLanguage(item) {
   child(child(u, "Settings"), "Global", {
     caseIgnored: item.insensitive ? "yes" : "no",
   });
+  const numbered=fn=>Object.fromEntries(Array.from({length:8},(_,i)=>["Keywords"+(i+1),fn(i)]))
+  child(u.querySelector("Settings"),"Prefix",numbered(i=>item.prefixes?.[i]?"yes":"no"))
   const lists = child(u, "KeywordLists");
   const delimiters = [[item.open,item.close],...parseExtraPairs(item.extraPairs)];
   for (const [name, text] of Object.entries({
-    Comments: "00" + (item.comment || "") + " 01 02 03" + (item.blockOpen||"") + " 04" + (item.blockClose||""),
-    Keywords1: item.words,
+    Comments: "00" + (item.comment || "") + " 01"+(item.continuation||"")+" 02"+(item.commentEnd||"")+" 03" + (item.blockOpen||"") + " 04" + (item.blockClose||""),
+    ...numbered(i=>i?item.groups?.[i-1]:item.words),
+    ...Object.fromEntries(["open","middle","close"].map((k,i)=>["Folders in code2, "+k,item.fold2?.[i]])),
+    ...Object.fromEntries(Object.entries(item.numbers||{}).map(([k,v])=>["Numbers, "+k,v])),
+    "Folders in code1, middle":item.foldMiddle,
     Operators1: item.operators,
     "Folders in code1, open": item.foldOpen,
     "Folders in code1, close": item.foldClose,
@@ -96,10 +117,12 @@ export function writeLanguage(item) {
       { length: 24 },
       (_, i) =>
         String(i).padStart(2, "0") +
-        (i%3===1 ? "" : delimiters[Math.floor(i/3)]?.[i%3===0?0:1] || ""),
+        (i%3===1 ? item.escapes?.[Math.floor(i/3)]||"" : delimiters[Math.floor(i/3)]?.[i%3===0?0:1] || ""),
     ).join(" "),
   }))
     child(lists, "Keywords", { name }, text || "");
+  const styles=child(u,"Styles")
+  item.styles?.forEach((style,i)=>child(styles,"WordsStyle",{...style,name:"KEYWORDS"+(i+1),fontStyle:String(style.fontStyle||0)}))
   return new XMLSerializer().serializeToString(doc);
 }
 export function readStyles(xml, langs, options) {
