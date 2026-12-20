@@ -59,7 +59,7 @@ for i in [0,1,2]:
   menu("folder")
   assert p.locator(".readTools").evaluate_all("xs=>xs.length>0&&xs.every(x=>x.scrollWidth<=x.clientWidth+1&&x.offsetHeight<=x.parentElement.offsetHeight)")
   if i==1 and ext=='json':snap('jsonpaper','body')
-  click('dismiss');click('endfind')
+  click('dismiss')
   p.set_viewport_size(dict(width=1121,height=720))
 assert not errors,errors
 print("Choices, keyboard, guide tables and preview re-entry OK")
