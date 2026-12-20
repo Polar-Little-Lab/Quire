@@ -59,11 +59,11 @@ const catalog = {
 };
 catalog.C = catalog["C++"];
 catalog.TypeScript = catalog.JavaScript;
-export function functionList(lang, doc, prefix) {
+export function functionList(lang, doc, prefix, imported = []) {
   const result = new Set(
-    (catalog[lang] || []).filter((s) =>
-      s.toLowerCase().startsWith(prefix.toLowerCase()),
-    ),
+    [...imported, ...(catalog[lang] || [])]
+      .filter((s) => s.toLowerCase().startsWith(prefix.toLowerCase()))
+      .slice(0, 200),
   );
   for (let i = 1; i <= Math.min(doc.lines, 30000) && result.size < 200; i++) {
     const line = doc.line(i).text.slice(0, 500);

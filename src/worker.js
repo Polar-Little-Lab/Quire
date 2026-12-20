@@ -5,7 +5,7 @@ self.onmessage = (e) => {
     let p = e.data;
     const result =
       p.cursor != null
-        ? replay(p.text, p.ops, p.cursor, p.repeat)
+        ? replay(p.text, p.ops, p.cursor, p.repeat, p.anchor)
         : p.ops
           ? macro(p.text, p.ops)
           : scan(p);

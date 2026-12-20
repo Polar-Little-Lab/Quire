@@ -1,3 +1,6 @@
+import {prettyXML} from "./xmlFormat.js"
+import {readApi} from "./notepadXml.js"
+import {readMacros} from "./shortcuts.js"
 import {parseCatalog,verifyPackage,acceptResource,requestResource} from "./market.js";
 import { catalog, rows as pluginRows } from "./catalog.js";
 import {checkShortcuts} from "./shortcutCheck.js";
@@ -14,7 +17,7 @@ import { visualMarks, revealRange, foldLevel, hideLines } from "./visual.js";
 import { cmds, algorithms, checksum, occurrences } from "./commands.js";
 import { highlightWhitespace } from "@codemirror/view";
 import { validatePlugin, newer } from "./plugins.js";
-import { builtins, extensions, customLanguage, outline } from "./languages.js";
+import { builtins, extensions, groupTags, customLanguage, outline } from "./languages.js";
 import {
   autocompletion,
   completeAnyWord,
@@ -72,6 +75,7 @@ import {
 import { tags as t } from "@lezer/highlight";
 import { MergeView } from "@codemirror/merge";
 import {
+  Image as ImageIcon, ChevronRight, RefreshCw, Folder,
   FilePlus,
   FolderOpen,
   Save,
@@ -116,6 +120,7 @@ import { lessons, guide, sample } from "./guide.js";
 import { commandIcons } from "./commandIcons.js";
 const icons = {
   ...commandIcons,
+  image:ImageIcon,caret:ChevronRight,refresh:RefreshCw,folderClosed:Folder,
   new: FilePlus,
   open: FolderOpen,
   save: Save,
@@ -179,7 +184,7 @@ const icon = (k) =>
         .join("") +
       "</svg>";
 function btn(id, text = "", ico = "", cls = "", tip = "") {
-  return `<button type="button" data-op="${id}" class="${cls}" title="${esc(tip || text)}" aria-label="${esc(tip || text)}">${icon(ico)}${text}</button>`;
+  return `<button type="button" data-op="${id}" class="${cls}" ${tip&&tip!==text?'title="'+esc(tip)+'"':""} aria-label="${esc(tip || text)}">${icon(ico)}${text}</button>`;
 }
 function select(id, opts, val) {
   return (
@@ -259,8 +264,43 @@ let docs = [],
   stick = true,
   activeLesson = 0,
   taskSerial = 0;
+async function replayBoost(p){
+  let text=p.text, pos=p.cursor, anchor=p.anchor, completed=0, stopped=false
+  const until=p.repeat==="end", count=until?10000:p.repeat??1
+  const cancel=()=>{stopped=true}
+  workers.add(cancel)
+  try {
+    for(let i=0;i<count;i++){
+      const remaining=text.length-pos
+      if(until&&remaining===0)break
+      for(const op of p.ops){
+        macroAbort=cancel
+        if(stopped)throw Error("재생 중지")
+        if(i*p.ops.length>=1000)throw Error("Boost 혼합 매크로는 최대 1,000단계입니다.")
+        if(op.rx&&op.boost){
+          text=apply(text,(await run({...op,text})).result)
+          if(pos!=null)anchor=pos=Math.min(pos,text.length)
+        }else{
+          const {result}=await run({text,ops:[op],cursor:pos,anchor,repeat:1})
+          if(pos==null)text=result
+          else {text=result.text;pos=result.pos;anchor=result.anchor}
+        }
+        if(stopped||text.length>16000000)throw Error("재생 중지 또는 결과 크기 초과")
+      }
+      completed++
+      if(until&&text.length-pos>=remaining)break
+    }
+    return {result:pos==null?text:{text,pos,anchor,completed}}
+  } finally {workers.delete(cancel);if(macroAbort===cancel)macroAbort=null}
+}
 let workers = new Set(),macroAbort=null;
 function run(p) {
+  if(p.rx && p.boost){
+    if(!native) return Promise.reject(Error("Mac 기본 창에서 Boost 검색을 실행하세요."))
+    return requestResource(native,"regex",{find:p.find,replace:p.replace??"",exact:p.exact??true,text:p.text}).then(result=>({result}))
+  }
+  if(p.ops?.some(o=>o.rx&&o.boost)) return replayBoost(p)
+
   return new Promise((resolve, reject) => {
     const url = URL.createObjectURL(
       new Blob([WORKER_SOURCE], { type: "text/javascript" }),
@@ -307,6 +347,7 @@ function error(e) {
   toast(msg);
 }
 const langs = { ...builtins };
+let apiData=get("apiData",{})
 let custom = get("customLang", []);
 const baseExtensions = new Map(extensions);
 function registerLangs() {
@@ -356,6 +397,15 @@ function fontRule(font) {
 }
 const style = (d) =>
   HighlightStyle.define([
+    ...groupTags.map((tag,i)=>{
+      const st=custom.find(x=>x.name===d.lang)?.styles?.[i]||{}
+      return {tag,...tokenStyle(d,"kw"),
+        ...(st.fgColor?{color:"#"+st.fgColor}:{}),
+        ...(st.bgColor?{backgroundColor:"#"+st.bgColor}:{}),
+        ...(st.fontStyle&1?{fontWeight:"bold"}:{}),
+        ...(st.fontStyle&2?{fontStyle:"italic"}:{}),
+        ...(st.fontStyle&4?{textDecoration:"underline"}:{})}
+    }),
     {
       tag: [t.keyword, t.modifier, t.operatorKeyword, t.controlKeyword],
       ...tokenStyle(d, "kw"),
@@ -497,10 +547,11 @@ function config(d) {
           autocompletion({ activateOnTyping: true, maxRenderedOptions: 30 }),
           EditorState.languageData.of(() => [
             { autocomplete: completeAnyWord },
+            ...(apiData[d.lang]?.names?[{autocomplete:completeFromList(apiData[d.lang].names)}]:[]),
             ...custom
               .filter((x) => x.name === d.lang)
               .map((x) => ({
-                autocomplete: completeFromList(x.words.split(/[\s,]+/)),
+                autocomplete: completeFromList([x.words,...(x.groups||[])].join(" ").split(/[\s,]+/)),
               })),
           ]),
         ],
@@ -1474,8 +1525,9 @@ function help(page = "연습장", custom = false) {
  <div class="duo">${field("연습용 원문", '<textarea id="exercise" spellcheck="false"></textarea>')}${field("예상 결과", '<pre id="result"></pre>')}</div>
  <div class="row"><span id="demoCount" aria-live="polite"></span>${btn("lessonReset", "초기화", "", "end")}${action("use", "내 문서의 찾기 창으로")}</div>`
       : "<h2>" +
-        page +
+        (page==="정규식 기준"?"정규식 가이드":page) +
         "</h2>" +
+        (page==="정규식 기준"?'<div class="regexExample"><strong>날짜 순서 바꾸기</strong><div>찾기 <code>([0-9]{4})-([0-9]{2})-([0-9]{2})</code></div><div>바꾸기 <code>$3/$2/$1</code></div><div>2026-12-20 → 20/12/2026</div></div>':"") +
         guide[page]
           .map(([t, b]) => "<h4>" + esc(t) + "</h4>" + note(esc(b)))
           .join("");
@@ -1606,10 +1658,19 @@ function findBar(repl = false, incremental=false) {
   searchOpen = true;
   const el = $("findbar");
   el.hidden = false;
-  el.innerHTML = `<div class="row">${btn("reveal", "", "down", "", "바꾸기 표시 전환")}<input id="needle" placeholder="찾을 내용" aria-label="찾을 내용" spellcheck="false" value="${esc(query.find)}">${btn("case", "Aa", "", query.exact ? "chosen" : "", "대소문자 구분")}${btn("regex", ".* 정규식", "", query.rx ? "chosen" : "", "정규식 사용")}<small id="count"></small>${btn("prev", "", "up", "", "이전")}${btn("next", "", "down", "", "다음")}${btn("practice", "연습", "help")}${btn("endfind", "", "x", "", "닫기")}</div>
+  el.innerHTML = `<div class="row">${btn("reveal", "", "down", "", "바꾸기 표시 전환")}<input id="needle" placeholder="찾을 내용" aria-label="찾을 내용" spellcheck="false" value="${esc(query.find)}">${btn("case", "Aa", "", query.exact ? "chosen" : "", "대소문자 구분")}${btn("regex", ".* 정규식", "", query.rx ? "chosen" : "", "정규식 사용")}<small id="count"></small>${btn("prev", "", "up", "", "이전")}${btn("next", "", "down", "", "다음")}${btn("regexGuide", "정규식 가이드", "book","regexGuide")}${btn("endfind", "", "x", "", "닫기")}</div>
  <div id="replacebar" class="row" ${repl ? "" : "hidden"}><textarea id="substitute" rows="1" placeholder="바꿀 내용" aria-label="바꿀 내용"></textarea>${btn("one", "한 건 바꾸기")}${action("all", "모두 바꾸기")}${btn("folder", "파일 검색")}</div>`;
 
-  el.insertAdjacentHTML("beforeend",'<div class="row search-options">'+check("inSelection","선택 영역만",previousScope)+check("findWhole","단어 단위",!!query.whole)+check("findExtended","확장",!!query.ext)+check("findWrap","순환",query.wrap!==false)+check("incremental","즉시 찾기",incremental)+'</div>')
+  el.insertAdjacentHTML("beforeend",'<div class="row search-options">'+check("inSelection","선택 영역만",previousScope)+check("findWhole","단어 단위",!!query.whole)+check("findExtended","확장",!!query.ext)+check("findWrap","순환",query.wrap!==false)+check("incremental","즉시 찾기",incremental)+(native?check("boost","Boost",!!(query.rx&&query.boost)):"")+'</div>')
+  if(native)$("boost").onchange=()=>{
+    query.boost=$("boost").checked
+    if(query.boost){
+      query.rx=true;query.ext=query.whole=false
+      $("findWhole").checked=$("findExtended").checked=false
+      el.querySelector('[data-op="regex"]').classList.add("chosen")
+    }
+    resetSearch()
+  }
   $("substitute").value = query.replace;
   if(pref.historyCap){
    $("needle").setAttribute("list","queryLog")
@@ -1630,7 +1691,7 @@ function findBar(repl = false, incremental=false) {
   for(const [id,key] of [["findWhole","whole"],["findExtended","ext"],["findWrap","wrap"]]){
     $(id).onchange=()=>{
       query[key]=$(id).checked
-      if(query[key]&&["ext","whole"].includes(key)){query.rx=false;el.querySelector('[data-op="regex"]').classList.remove("chosen")}
+      if(query[key]&&["ext","whole"].includes(key)){query.rx=query.boost=false;if(native)$("boost").checked=false;el.querySelector('[data-op="regex"]').classList.remove("chosen")}
       resetSearch()
     }
   }
@@ -1853,6 +1914,8 @@ function macroPane() {
           btn("macroPlay", "재생", "play", "primary") +btn("macroEnd","문서 끝까지")+btn("macroCancel","재생 중지")+
           btn("macroSave", "이름으로 저장", "save")
         : "") +
+      field("Notepad++ 매크로 가져오기",'<input type="file" id="macroXML" accept=".xml">')+
+      note("shortcuts.xml에서 편집 동작만 읽습니다. 단축키는 직접 지정하세요.")+
       "<h4>저장한 매크로</h4>" +
       macros
         .map(
@@ -1866,9 +1929,25 @@ function macroPane() {
       note("검색식과 입력값이 로컬 설정에 저장됩니다."),
     "반복 작업",
   );
+  $("macroXML").onchange=async e=>{
+    const file=e.target.files[0]
+    if(!file)return
+    try{
+      if(file.size>1048576)throw Error("1 MiB 이하의 XML을 선택하세요.")
+      const {items,skipped}=readMacros(await file.text(),macros)
+      const summary=items.map(m=>m.name+" · "+m.ops.length+"단계").join("\n")+
+        (skipped.length?"\n제외 "+skipped.length+"개\n"+skipped.join("\n"):"")
+      if(!items.length){alert(summary);return}
+      if(!confirm("매크로 "+items.length+"개를 로컬에 저장할까요? 가져온 동작은 자동 실행되지 않습니다.\n"+summary))return
+      const next=macros.concat(items)
+      localStorage.setItem("quire.macros",JSON.stringify(next))
+      macros=next
+      macroPane()
+    }catch(err){toast(err.message)}
+  }
 }
 const opName = (o) =>
-  o.kind==="menuDelete"?"메뉴 삭제 · 재생 시 앞쪽 2글자 삭제":o.kind==="transform"?transforms.find(x=>x[0]===o.id)?.[1]||o.id:o.kind === "input"
+  o.kind==="sci"?(o.id||"Scintilla "+o.code+(o.value?" · "+o.value:"")):o.kind==="menuDelete"?"메뉴 삭제 · 재생 시 앞쪽 2글자 삭제":o.kind==="transform"?transforms.find(x=>x[0]===o.id)?.[1]||o.id:o.kind === "input"
     ? "입력 " + o.text.length + "자 · 삭제 " + o.remove + "자"
     : o.kind === "motion"
       ? "커서 이동 " + o.lines + "행 · " + o.delta + "열"
@@ -1882,12 +1961,12 @@ const opName = (o) =>
 async function play(list, times = 1) {
   if(current.lock||current.page||current===watching)throw Error("일반 편집 문서에서만 재생할 수 있습니다.")
   if(times==="end"){
-    if(!list.some(x=>x.kind==="motion"||x.kind==="input"||x.kind==="menuDelete"))return play(list,1)
+    if(!list.some(x=>x.kind==="sci"||x.kind==="motion"||x.kind==="input"||x.kind==="menuDelete"))return play(list,1)
     const d=current,base=d.state
-    const {result:r}=await run({text:base.doc.toString(),ops:list,cursor:base.selection.main.head,repeat:times})
+    const {result:r}=await run({text:base.doc.toString(),ops:list,cursor:base.selection.main.head,anchor:base.selection.main.anchor,repeat:times})
     if(d!==current||doc()!==base.doc)throw Error("문서가 바뀌었습니다.")
     if(r.text!==doc().toString())change({from:0,to:doc().length,insert:r.text})
-    v().dispatch({selection:{anchor:r.pos},scrollIntoView:true})
+    v().dispatch({selection:{anchor:r.anchor,head:r.pos},scrollIntoView:true})
     toast(r.completed+"회 완료 · 문서 끝, 진행 없음 또는 반복 상한에서 중단")
     return
   }
@@ -1898,20 +1977,20 @@ async function play(list, times = 1) {
     times * list.length > 100000
   )
     throw Error("반복 횟수를 줄이세요. 최대 1만 회, 총 10만 동작입니다.");
-  if (list.some((x) => ["motion", "input", "menuDelete"].includes(x.kind))) {
+  if (list.some((x) => ["sci", "motion", "input", "menuDelete"].includes(x.kind))) {
     const target = current,
       base = target.state,
       { result } = await run({
         text: base.doc.toString(),
         ops: list,
-        cursor: base.selection.main.head,
+        cursor: base.selection.main.head,anchor:base.selection.main.anchor,
         repeat: times,
       });
     if (target !== current || doc() !== base.doc)
       throw Error("본문이 바뀌어 중단했습니다.");
     change({ from: 0, to: doc().length, insert: result.text });
     v().dispatch({
-      selection: { anchor: Math.min(result.pos, doc().length) },
+      selection: { anchor:result.anchor,head:result.pos },
       scrollIntoView: true,
     });
     return;
@@ -2031,30 +2110,79 @@ function settings() {
 }
 
 const unresolvedFiles=[]
+function mediaType(bytes){
+  const h=String.fromCharCode(...bytes.subarray(0,16))
+  if(h.startsWith("\x89PNG\r\n\x1a\n"))return "image/png"
+  if(h.startsWith("\xff\xd8\xff"))return "image/jpeg"
+  if(/^GIF8[79]a/.test(h))return "image/gif"
+  if(h.startsWith("RIFF")&&h.slice(8,12)==="WEBP")return "image/webp"
+  if(h.slice(4,12)==="ftypavif")return "image/avif"
+  if(h.startsWith("BM")&&bytes.length>26&&bytes[6]===0&&bytes[7]===0)return "image/bmp"
+  if(/^%PDF-|^PK(?:\x03\x04|\x05\x06|\x07\x08)|^\x1f\x8b|^\x7fELF|^7z\xbc\xaf|^Rar!|^SQLite format 3\x00/.test(h))return "binary"
+  return ""
+}
 function readDocumentBytes(info){
-  try{return {...info,...decode(info.bytes)}}
-  catch(err){
-    if(unresolvedFiles.reduce((n,x)=>n+x.bytes.length,0)+info.bytes.length>67108864||unresolvedFiles.length>=20)throw err
-    unresolvedFiles.push(info)
-    if(unresolvedFiles.length===1)showEncodingChoice()
-    return null
+  const type=mediaType(info.bytes)
+  if(!type){
+    try{return {...info,...decode(info.bytes)}}catch{}
   }
+  if(unresolvedFiles.reduce((n,x)=>n+x.bytes.length,0)+info.bytes.length>67108864||unresolvedFiles.length>=20){
+    if(info.token)native?.postMessage({op:"releaseDocument",token:info.token})
+    throw Error("미리 볼 파일이 너무 많습니다. 나눠서 열어 주세요.")
+  }
+  unresolvedFiles.push({...info,type})
+  if(unresolvedFiles.length===1)showEncodingChoice()
+  return null
 }
 function showEncodingChoice(){
  const item=unresolvedFiles[0]
  if(!item)return
- if($("modal").open){$("modal").addEventListener("close",showEncodingChoice,{once:true});return}
- modal("파일 인코딩 선택",'<div class="inside">'+note(esc(item.name)+" · 자동으로 읽을 수 없습니다. 미리보기를 확인한 뒤 선택하세요.")+field("인코딩",select("decodeChoice",encodings,"ANSI (1252)"))+'<pre class="output" id="decodePreview"></pre>'+action("decodeChosen","이 형식으로 열기")+btn("hide","건너뛰기")+'</div>')
- $("decodeChoice").onchange=()=>{
-  for(let n=0;n<4;n++){
-   try{
-    $("decodePreview").textContent=decode(item.bytes.subarray(0,1200+n),$("decodeChoice").value).text.slice(0,250)
-    break
-   }catch(e){$("decodePreview").textContent=e.message}
-  }
+ const panel=$("modal")
+ if(panel.open){panel.addEventListener("close",showEncodingChoice,{once:true});return}
+ const image=item.type.startsWith("image/")
+ const file='<div class="fileIdentity">'+icon(image?"image":"file")+'<strong>'+esc(item.name)+'</strong><small>'+(item.bytes.length<1024?item.bytes.length+" B":Math.ceil(item.bytes.length/1024).toLocaleString()+" KB")+'</small></div>'
+ let url
+ if(item.type){
+   modal(image?"이미지 미리보기":"파일 열기",'<div class="fileDialog">'+file+
+     (image?'<div class="imageStage"><img id="localPreview" alt="'+esc(item.name)+'"></div><small id="imageInfo">이미지를 읽는 중…</small>':note("텍스트로 편집할 수 없는 파일입니다. 원래 앱에서 열어 주세요."))+
+     '</div>',image)
+   if(image){
+     const img=$("localPreview"),info=$("imageInfo")
+     img.onload=()=>{info.textContent=img.naturalWidth+" × "+img.naturalHeight+" px · "+item.type.slice(6).toUpperCase()+" · 읽기 전용"}
+     img.onerror=()=>{img.hidden=true;info.textContent="이미지를 표시할 수 없습니다. 파일을 확인하세요."}
+     url=URL.createObjectURL(new Blob([item.bytes],{type:item.type}))
+     img.src=url
+   }
+ }else{
+   modal("파일 인코딩 선택",'<div class="fileDialog">'+file+note("글자가 올바르게 보이는 인코딩을 선택하세요.")+
+     field("인코딩",select("decodeChoice",encodings,"ANSI (1252)"))+
+     '<div class="sampleBox"><small>미리보기</small><pre id="decodePreview" aria-live="polite"></pre></div>'+
+     '<div class="dialogActions">'+btn("hide","건너뛰기")+action("decodeChosen","이 형식으로 열기")+'</div></div>')
+   const submit=panel.querySelector('[data-op="decodeChosen"]')
+   $("decodeChoice").onchange=()=>{
+     const preview=$("decodePreview")
+     try{
+       const enc=$("decodeChoice").value
+       const source=item.bytes
+       let sample
+       if(source.length<=1048576)sample=decode(source,enc)
+       else for(let n=0;n<4;n++){
+         try{sample=decode(source.subarray(0,1200+n),enc);break}catch(e){if(n===3)throw e}
+       }
+       preview.textContent=sample.text.slice(0,250)
+       preview.classList.remove("failed")
+       submit.disabled=false
+     }catch(e){
+       preview.classList.add("failed")
+       preview.textContent="이 인코딩으로 읽을 수 없습니다.\n"+e.message
+       submit.disabled=true
+     }
+   }
+   $("decodeChoice").onchange()
+   $("decodeChoice").focus()
  }
- $("decodeChoice").onchange()
- $("modal").addEventListener("close",()=>{
+ panel.addEventListener("close",()=>{
+  if(url)URL.revokeObjectURL(url)
   unresolvedFiles.shift()
   if(!item.accepted&&item.token)native?.postMessage({op:"releaseDocument",token:item.token})
   if(unresolvedFiles.length)showEncodingChoice()
@@ -2066,6 +2194,7 @@ async function readFile(file,interactive=false) {
     ? await refData(file.ref)
     : new Uint8Array(await file.arrayBuffer());
   if(interactive)return readDocumentBytes({name:file.name,bytes,file})
+  if(mediaType(bytes))throw Error("텍스트 파일만 검색할 수 있습니다.")
   const { text, ...fmt } = decode(bytes);
   return { name: file.name, text, bytes, file, ...fmt };
 }
@@ -2083,8 +2212,8 @@ async function opened(files) {
     if (file.size > MAX_EDIT) {
       try {
         last = await largeOpen({ file, size: file.size, name: file.name });
-      } catch {
-        errs.push("UTF-8 대용량 파일을 읽을 수 없습니다.");
+      } catch (e) {
+        errs.push(e.message?.startsWith("32 MiB")?e.message:"UTF-8 대용량 파일을 읽을 수 없습니다.");
       }
       continue;
     }
@@ -2758,38 +2887,6 @@ function compareWith(d) {
   merger.revisions = [a.rev, d.rev];
   $("num").textContent = merger.chunks.length + "곳 차이";
 }
-function prettyXML(text) {
-  if (/<!DOCTYPE/i.test(text))
-    throw Error("DTD가 있는 문서는 정렬하지 않습니다.");
-  const tree = new DOMParser().parseFromString(text, "application/xml");
-  if (tree.querySelector("parsererror"))
-    throw Error("XML 구문이나 공백 보존 속성을 확인하세요.");
-  for (const el of tree.querySelectorAll("*"))
-    if (
-      el.children.length &&
-      Array.from(el.childNodes).some(
-        (n) => n.nodeType === 4 || (n.nodeType === 3 && n.textContent.trim()),
-      )
-    )
-      throw Error("혼합 콘텐츠가 있는 문서는 자동 정렬하지 않습니다.");
-  if (/<!\[CDATA|<!--|xml:space/.test(text))
-    throw Error("주석, 공백 보존, CDATA가 있는 XML은 지원하지 않습니다.");
-  let depth = 0;
-  if (text.trim().includes("\n") || text.includes("> <"))
-    throw Error("공백 보존을 위해 단일 행으로 압축된 XML만 정렬합니다.");
-  return text
-    .trim()
-    .replace(/>\s*</g, ">\n<")
-    .split("\n")
-    .map((l) => {
-      if (l.startsWith("</")) depth--;
-      const s = "  ".repeat(Math.min(80, Math.max(0, depth))) + l;
-      if (/^<[^!?\/]/.test(l) && !l.endsWith("/>") && !l.includes("</"))
-        depth++;
-      return s;
-    })
-    .join("\n");
-}
 const clips = [],
   shortcuts = get("keys", {}),
   keyCommands = {
@@ -2914,15 +3011,26 @@ function userLang(name,saved = custom.find((x) => x.name === name),warnings=[]) 
           esc(saved?.words || "") +
           "</textarea>",
       ) +
+      '<details><summary>키워드 그룹과 스타일</summary>'+
+      Array.from({length:8},(_,i)=>
+        (i?field("키워드 "+(i+1),'<textarea rows="2" id="group'+i+'">'+esc(saved?.groups?.[i-1]||"")+'</textarea>'):"")+
+        check("prefix"+i,(i+1)+"그룹 · 접두사 일치",saved?.prefixes?.[i])+
+        field("글자색 · 6자리 HEX",'<input id="fg'+i+'" maxlength="6" placeholder="테마 기본값" value="'+esc(saved?.styles?.[i]?.fgColor||"")+'">')
+      ).join("")+'</details>'+
+      '<details><summary>문자열과 주석 옵션</summary>'+
+      Array.from({length:8},(_,i)=>field((i+1)+"번 경계 · 이스케이프 문자",'<input id="escape'+i+'" maxlength="8" value="'+esc(saved?.escapes?.[i]??"\\")+'">')).join("")+
+      [["continuation","주석 이어쓰기"],["commentEnd","한 줄 주석 종료"],["foldMiddle","접기 중간 단어"]].map(([k,label])=>field(label,'<input id="'+k+'" value="'+esc(saved?.[k]||"")+'">')).join("")+'</details>'+
       [["operators","연산자 · 공백으로 구분"],["blockOpen","블록 주석 시작"],["blockClose","블록 주석 끝"],["open","문자열 시작"],["close","문자열 끝"],["foldOpen","접기 시작 단어"],["foldClose","접기 끝 단어"]].map(([k,title])=>field(title,'<input id="lang'+k+'" value="'+esc(saved?.[k]||"")+'">')).join("")+
       field("추가 문자열 경계 · 한 줄에 한 쌍",'<textarea id="langExtra" rows="2" placeholder="« »">'+esc(saved?.extraPairs||"")+'</textarea>')+
       check("langInsensitive","대소문자 무시",saved?.insensitive)+
       field("Notepad++ 사용자 언어 가져오기",'<input type="file" accept=".xml" id="langXML">')+
-      note("키워드 그룹은 합쳐집니다. 한 줄·블록 주석, 최대 8쌍의 문자열 경계와 행 첫 단어 기준 접기를 지원합니다.")+
+      note("키워드 8그룹의 글자색과 접두사 규칙을 설정할 수 있습니다. 한 줄·블록 주석, 최대 8쌍의 문자열 경계와 행 첫 단어 기준 접기를 지원합니다.")+
       (warnings.length?note("제외된 규칙 · "+esc(warnings.join(", "))):"")+
       action("saveLang", "저장 및 적용") +btn("exportLang","XML 내보내기")+
       "</div>",
   );
+  $("langXML")._styles=saved?.styles
+  $("langXML")._rules={numbers:saved?.numbers,fold2:saved?.fold2}
   $("langXML").onchange=async e=>{
    const file=e.target.files[0];if(!file)return
    try{
@@ -4164,7 +4272,7 @@ function showHints(offset = 0) {
     context = doc().sliceString(Math.max(0, pos - 240), pos);
   const name=callContext(context)
   if(!name)throw Error("함수명이나 여는 괄호 뒤에서 실행하세요.")
-  const list=functionList(current.lang,doc(),name).filter(x=>x.split("(")[0].toLowerCase()===name.toLowerCase())
+  const list=functionList(current.lang,doc(),name,apiData[current.lang]?.signatures).filter(x=>x.split("(")[0].toLowerCase()===name.toLowerCase())
   if (!list.length) throw Error("현재 문서에서 함수 선언을 찾지 못했습니다.");
   const index = ((offset % list.length) + list.length) % list.length;
   show(
@@ -5347,9 +5455,8 @@ async function go(cmd) {
       case "help":
         help(arg);
         break;
-      case "practice":
-        help("연습장", !!query.find);
-        break;
+      case "regexGuide":
+        help("정규식 기준");break;
       case "lessonReset":
         lesson();
         break;
@@ -5435,6 +5542,7 @@ async function go(cmd) {
       case "regex": {
         const key = k === "case" ? "exact" : "rx";
         query[key] = !query[key];
+        if(!query.rx&&native)query.boost=$("boost").checked=false
         if(query.rx){query.ext=query.whole=false;$("findWhole").checked=$("findExtended").checked=false}
         resetSearch();
         $("findbar")
@@ -6047,7 +6155,7 @@ async function go(cmd) {
       case "functionComplete":{
         const m=current.state.selection.main
         const prefix=doc().sliceString(Math.max(0,m.head-180),m.head).match(/[\p{L}\p{N}_$]*$/u)[0]
-        const list=functionList(current.lang,doc(),prefix)
+        const list=functionList(current.lang,doc(),prefix,apiData[current.lang]?.signatures)
         if(!list.length){toast("일치하는 함수가 없습니다.");break}
         filteredTools("functions","함수 이름 자동 완성",list.map((s,i)=>btn("insertFunction:"+i,esc(s))).join(""))
         $("drawer").func={d:current,rev:current.rev,list,from:m.head-prefix.length,to:m.head}
@@ -6142,6 +6250,18 @@ async function go(cmd) {
       case "saveLang": {
         const item = {
           ...Object.fromEntries(["operators","open","close","foldOpen","foldClose","blockOpen","blockClose"].map(key=>[key,$("lang"+key).value.trim()])),
+          ...$("langXML")._rules,
+          groups:Array.from({length:7},(_,i)=>$("group"+(i+1)).value.trim()),
+          prefixes:Array.from({length:8},(_,i)=>$("prefix"+i).checked),
+          styles:Array.from({length:8},(_,i)=>{
+            const style={...$("langXML")._styles?.[i]},fg=$("fg"+i).value.trim()
+            if(fg&&!/^[a-f\d]{6}$/i.test(fg))throw Error("글자색은 6자리 HEX로 입력하세요.")
+            if(fg)style.fgColor=fg
+            else delete style.fgColor
+            return style
+          }),
+          escapes:Array.from({length:8},(_,i)=>$("escape"+i).value.trim()),
+          continuation:$("continuation").value.trim(),commentEnd:$("commentEnd").value.trim(),foldMiddle:$("foldMiddle").value.trim(),
           extraPairs:$("langExtra").value.trim(),
           insensitive:$("langInsensitive").checked,
           name: $("langName").value.trim(),
@@ -6153,14 +6273,14 @@ async function go(cmd) {
           !/^[\p{L}\d _+.#-]{1,32}$/u.test(item.name) ||
           !item.ext.split(/\s+/).every((x) => /^[\w-]+$/.test(x)) ||
           item.ext.length > 255 ||
-          !item.words
+          (!item.words&&!item.groups.some(Boolean)&&!item.comment&&!item.open&&!item.blockOpen&&!item.operators&&!item.foldOpen)
         )
           throw Error("이름, 확장자, 키워드를 확인하세요.");
         if (item.name in langs && !custom.some((x) => x.name === item.name))
           throw Error("다른 언어 이름을 사용하세요.");
         parseExtraPairs(item.extraPairs);
         if(!!item.blockOpen!==!!item.blockClose || /\s/.test(item.blockOpen+item.blockClose) || item.blockOpen.length>32 || item.blockClose.length>32) throw Error("블록 주석 시작과 끝을 확인하세요.");
-        if(!!item.open!==!!item.close||!!item.foldOpen!==!!item.foldClose||/\s/.test(item.open+item.close)||item.operators.length>1024||item.words.length>65536||item.comment.length>8)throw Error("경계 쌍과 규칙 길이를 확인하세요.")
+        if(!!item.open!==!!item.close||!!item.foldOpen!==!!item.foldClose||/\s/.test(item.open+item.close)||item.operators.length>1024||item.words.length+item.groups.join("").length>65536||item.comment.length>8)throw Error("경계 쌍과 규칙 길이를 확인하세요.")
         if(k==="exportLang"){
          const json=writeLanguage(item)
          if(native)native.postMessage({op:"saveConfig",language:true,json})
@@ -6181,11 +6301,40 @@ async function go(cmd) {
         closeDrawer();
         break;
       }
+      case "apiImport":{
+        const lang=current.lang
+        show("apiImport","자동 완성 목록",
+          note(esc(lang)+" · 등록된 항목 "+(apiData[lang]?.names.length||0)+"개")+
+          field("Notepad++ 자동 완성 XML",'<input type="file" id="apiXML" accept=".xml">')+
+          note("현재 언어의 단어와 함수 매개변수 목록을 이 Mac에 저장합니다.")+
+          (apiData[lang]?btn("apiClear","가져온 목록 삭제","del"):""))
+        $("drawer").apiLang=lang
+        $("apiXML").onchange=async e=>{
+          const file=e.target.files[0]
+          if(!file)return
+          try{
+            if(file.size>1048576)throw Error("1 MiB 이하의 파일을 선택하세요.")
+            const list=readApi(await file.text())
+            if(!confirm(lang+"에 단어 "+list.names.length+"개, 함수 서명 "+list.signatures.length+"개를 등록할까요? 기존에 가져온 목록이 교체됩니다."))return
+            const next={...apiData,[lang]:list}
+            localStorage.setItem("quire.apiData",JSON.stringify(next))
+            apiData=next;mount();closeDrawer();toast("자동 완성 목록을 적용했습니다.")
+          }catch(err){toast(err.message)}
+        }
+        break
+      }
+      case "apiClear":{
+        const next={...apiData}
+        if(!confirm("가져온 자동 완성 목록을 삭제할까요?"))break
+        delete next[$("drawer").apiLang]
+        localStorage.setItem("quire.apiData",JSON.stringify(next))
+        apiData=next;mount();closeDrawer();break
+      }
       case "language":
         filteredTools(
           "language",
           "언어",
-          btn("userLang", "사용자 정의 언어", "settings") +
+          btn("userLang", "사용자 정의 언어", "settings") +btn("apiImport","자동 완성 목록","code")+
             Object.keys(langs)
               .map((n) =>
                 btn("lang:" + n, n, n === current.lang ? "check" : "code"),
@@ -6204,7 +6353,15 @@ async function go(cmd) {
         formatPane();
         break;
       case "decodeChosen":{
-        const item=unresolvedFiles[0],fmt=decode(item.bytes,$("decodeChoice").value)
+        const item=unresolvedFiles[0]
+        let fmt
+        try{fmt=decode(item.bytes,$("decodeChoice").value)}
+        catch(e){
+          $("decodePreview").textContent=e.message
+          $("decodePreview").classList.add("failed")
+          $("modal").querySelector('[data-op="decodeChosen"]').disabled=true
+          break
+        }
         const d=addFile({...item,...fmt})
         item.accepted=true;hide();switchTo(d);break
       }
@@ -7310,8 +7467,11 @@ function explorer() {
       )
       .map(([part, entry]) => {
         if (++n > 600) return "";
-        if (typeof entry === "number")
-          return btn("treefile:" + entry, esc(part), "file", "treefile", part);
+        if (typeof entry === "number"){
+          const match=part.match(/^(.+)(\.[a-z0-9]{1,10})$/i)
+          const glyph=/\.(png|jpe?g|webp|gif|bmp|avif|heic|svg)$/i.test(part)?"image":/\.(js|ts|py|css|java|xml|html|sql|swift|cpp|rs|go)$/i.test(part)?"code":/\.json$/i.test(part)?"json":"file"
+          return btn("treefile:"+entry,'<span class="treeName" style="--suffix:'+((match?.[2].length??0)*0.68)+'em"><span>'+esc(match?.[1]??part)+'</span>'+(match?'<span>'+esc(match[2])+'</span>':"")+'</span>',glyph,"treefile",part)
+        }
         const path = base + "/" + part,
           id = esc(path);
         return (
@@ -7319,18 +7479,16 @@ function explorer() {
           id +
           '" ' +
           (openedBranches.has(path) || !base ? "open" : "") +
-          "><summary>" +
-          icon("open") +
-          " " +
-          esc(part) +
-          "</summary><div>" +
+          '><summary title="'+esc(part)+'">' +
+          icon("caret")+icon("folderClosed")+icon("open")+
+          '<span>'+esc(part)+'</span></summary><div>'  +
           (openedBranches.has(path)||!base?draw(entry,path):"") +
           "</div></details>"
         );
       })
       .join("");
   return (
-    (workspacePath?note(esc(workspacePath))+btn("refreshRoot","새로 고침"):"")+
+    (workspacePath? '<div class="treeRoot"><span title="'+esc(workspacePath)+'">'+esc(workspacePath)+'</span>'+btn("refreshRoot","","refresh","","새로 고침")+"</div>" :"")+
     '<div class="explorer">' +
     draw(tree, "") +
     (n > 600 ? note("앞 600개 항목을 표시합니다.") : "") +
@@ -7478,6 +7636,10 @@ function savePages(d, as, copy) {
   toast("전체 사본 저장 요청 · 원본 유지");
 }
 async function largeOpen(source) {
+  if(/\.(png|gif|jpe?g|bmp|avif|webp|heic|pdf|zip|7z|rar)$/i.test(source.name)){
+    if(source.token)native?.postMessage({op:"releaseDocument",token:source.token})
+    throw Error("32 MiB를 넘는 이미지와 바이너리는 미리 볼 수 없습니다.")
+  }
   const original = await readPage(source, 0);
   return make(source.name, original.text, {
     path: source.path,

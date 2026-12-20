@@ -1,0 +1,35 @@
+exec(open("tests/bridge.py").read().split('send(op="open"')[0])
+click("settings");click("theme:1");click("hide")
+paths=["images/art-codex/architecture.png","images/art-codex/generation-prompt.txt","images/art-guide/intro.txt","images/wong-security-test-architecture.webp","images/theme.json"]
+send(op="workspace",root="/Users/Polar/images",items=[dict(ref=str(i),name=x.split('/')[-1],webkitRelativePath=x,size=100) for i,x in enumerate(paths)])
+p.locator("#files details summary").nth(1).click()
+p.locator("#files .treefile").first.wait_for()
+def capture(sel,name):
+ if os.getenv("CAPTURE"):p.locator(sel).first.screenshot(path="/tmp/"+name+".png")
+capture("#files","tree")
+assert p.locator(".treeName").first.evaluate("e=>e.getBoundingClientRect().left-e.previousElementSibling.getBoundingClientRect().right")>=8
+assert p.locator(".treefile").first.evaluate("e=>e.clientWidth>=e.scrollWidth")
+png=p.evaluate("document.createElement('canvas').toDataURL().split(',')[1]")
+send(op="open",token="im",name="architecture.png",data=png)
+p.locator("#localPreview").wait_for()
+p.locator("#imageInfo",has_text="읽기 전용").wait_for()
+assert not p.locator("#decodeChoice").count()
+click("hide")
+p.wait_for_timeout(100)
+assert p.evaluate("bridge.some(x=>x.op==='releaseDocument'&&x.token==='im')")
+send(op="open",token="a",name="shipping-records.txt",data="AA==")
+p.locator("#decodeChoice").wait_for()
+capture("#modal","enc")
+assert p.locator("[data-op=decodeChosen]").is_disabled()
+assert p.locator(".dialogActions").evaluate("e=>e.lastElementChild.getBoundingClientRect().left-e.firstElementChild.getBoundingClientRect().right")>=10
+assert not p.locator(".dialogActions [title]").count()
+click("hide")
+click("find")
+p.fill("#needle","[0-9]+")
+capture("#findbar","find")
+p.locator("#findbar .regexGuide").click()
+assert "정규식 가이드" in p.inner_text("#modal h2") and "$3/$2/$1" in p.inner_text("#modal")
+click("hide")
+assert p.input_value("#needle")=="[0-9]+"
+assert not errors,errors
+b.close();pw.stop()

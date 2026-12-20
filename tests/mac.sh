@@ -52,3 +52,4 @@ private func runChecks() throws {
 try runChecks()
 SWIFT
 xcrun swift -swift-version 5 "$tmp/main.swift" "$tmp"
+python3 tests/boost.py build/Quire.app/Contents/MacOS/QuireRegex
