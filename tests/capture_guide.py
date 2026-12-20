@@ -117,7 +117,7 @@ with sync_playwright() as pw:
     page.add_style_tag(content=".extPaused button.guideTarget,.extActions button.guideTarget,.dialogActions button.guideTarget{outline-offset:3px!important}")
     capture("extResume","safeStart",335,165,108,785)
     action("safeStart").click()
-    capture("extRun","runPlugin:0",335,148,100,785)
+    capture("extRun","runPlugin:0",335,198,100,785)
     action("runPlugin:0").click()
     capture("extApply","commitPlugin",300,75,22,round(action("commitPlugin").bounding_box()["x"]+action("commitPlugin").bounding_box()["width"])-282)
     action("hide").click()

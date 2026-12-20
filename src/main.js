@@ -3490,7 +3490,7 @@ function favoriteBar(){
   const pins=get("favoriteExtensions",[]);
   const shown=runnable().filter(item=>pins.includes(item.id));
   if(shown.length)$("nav").querySelector('[data-op="plugins"]').insertAdjacentHTML("beforebegin",
-    '<span id="pinnedExtensions">'+shown.map(item=>btn("ext_"+item.id,esc(item.name),"play","pinExt",item.name+" 실행")).join("")+'</span>');
+    '<span id="pinnedExtensions">'+btn("pinnedMenu","","play","pinMenu","고정한 확장 실행")+shown.map(item=>btn("ext_"+item.id,"<span>"+esc(item.name)+"</span>","play","pinExt",item.name+" 실행")).join("")+'</span>');
 }
 let remote = [], syncingCatalog = false, marketChecked = false;
 try { remote = parseCatalog(get("marketCatalog", null)); } catch {}
@@ -6633,6 +6633,11 @@ async function go(cmd) {
         await copyText($("hashResult").textContent);
         break;
 
+      case "pinnedMenu": {
+        const pins=get("favoriteExtensions",[]);
+        modal("고정한 확장 실행",'<section class="contextExtensions">'+runnable().filter(x=>pins.includes(x.id)).map(x=>btn("menu:ext_"+x.id,esc(x.name),"play")).join("")+'</section>');
+        break;
+      }
       case "plugins":
         pluginPane();
         break;

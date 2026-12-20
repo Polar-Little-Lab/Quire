@@ -60,6 +60,11 @@ assert text()=="A\nA",repr(text())
 ed.focus()
 key("Meta+z")
 assert text()=="A   \nA   "
+p.set_viewport_size(dict(width=780,height=640))
+assert not p.locator("#pinnedExtensions .pinExt").is_visible()
+click("pinnedMenu")
+assert p.locator('#modal [data-op="menu:ext_quire.tidy"]').is_visible()
+click("hide")
 assert not errors,errors
 print("Save, close, duplicate paths, search, pinned multi-range extension OK")
 b.close();pw.stop()

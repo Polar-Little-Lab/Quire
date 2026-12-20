@@ -1738,3 +1738,14 @@ dialog:has(.previewPage) {width:min(740px,94vw)}
 .formatDefaults summary {cursor:pointer;padding:6px 8px}
 .formatDefaults[open] summary {margin-bottom:10px}
 #drawer #formatTools .form {gap:8px}
+#nav .pinExt span {overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#nav .pinExt svg {flex:none}
+#nav .pinMenu {display:none}
+@media(max-width:1140px) {
+  #nav .pinMenu {display:flex;background:var(--tint);color:var(--blue)}
+  #nav .pinExt {display:none}
+}
+#market .extActions:has([data-op^="pinPlugin:"]) {display:grid;grid-template-columns:repeat(3,minmax(0,1fr))}
+#market .extActions :is(.extPrimary,.extBlocked) {grid-column:span 2}
+#market .extActions [data-op^="rollbackPlugin:"] {grid-column:1/-1}
+#market .extActions .chosen {background:var(--tint);color:var(--blue)}
