@@ -211,3 +211,16 @@ test("Release candidates compare numerically, stable builds ignore previews",()=
   assert.equal(releaseStatus("1.1.0",releases).order,-1);
   assert.equal(releaseStatus("1.0.0",[]),null);
 });
+
+import {isSpaceReducer,spaceSteps} from "../src/plugins.js";
+test("horizontal spaces, indentation and blank lines remain independent",()=>{
+  const item={steps:[{kind:"rx",find:" {2,}",replace:" ",rx:true,exact:true}]};
+  assert.ok(isSpaceReducer(item));
+  assert.ok(!isSpaceReducer({steps:[...item.steps,{kind:"trim"}]}));
+  const input="테스트\n\n\t동해\n \t\n\n  오늘   날씨\n오늘\t날씨\n";
+  const run=opts=>macro(input,spaceSteps(item,opts));
+  assert.equal(run({}),"테스트\n\n\t동해\n \t\n\n 오늘 날씨\n오늘\t날씨\n");
+  assert.equal(run({blank:true}),"테스트\n\t동해\n 오늘 날씨\n오늘\t날씨\n");
+  assert.equal(run({tabs:true,indent:true,blank:true}),"테스트\n동해\n오늘 날씨\n오늘 날씨\n");
+  assert.equal(item.steps.length,1);
+});
