@@ -1,3 +1,4 @@
+import { catalog, rows as pluginRows } from "./catalog.js";
 import {checkShortcuts} from "./shortcutCheck.js";
 import {functionList,callContext} from "./signatures.js";
 import {parseSettings,readStyles,readLanguage,writeLanguage} from "./notepadXml.js";
@@ -11,7 +12,7 @@ import { deleteCharForward } from "@codemirror/commands";
 import { visualMarks, revealRange, foldLevel, hideLines } from "./visual.js";
 import { cmds, algorithms, checksum, occurrences } from "./commands.js";
 import { highlightWhitespace } from "@codemirror/view";
-import { validatePlugin, newer, sample as samplePlugin } from "./plugins.js";
+import { validatePlugin, newer } from "./plugins.js";
 import { builtins, extensions, customLanguage, outline } from "./languages.js";
 import {
   autocompletion,
@@ -1339,6 +1340,7 @@ function look() {
     btn("find", "", "find", "", "찾기") +
     btn("split", "", "split", "", "화면 분할") +
     btn("help", "가이드", "help") +
+    btn("plugins", "", "plugins", "", "확장 관리") +
     btn("settings", "", "settings", "", "설정") +
     btn("more", "", "more", "", "모든 명령");
   $("tools").innerHTML = [
@@ -2916,42 +2918,58 @@ for (const p of get("extensions", [])) {
   } catch {}
 }
 const savePlugins = () => set("extensions", installed);
-function pluginPane() {
-  show(
-    "plugins",
-    "확장 관리",
-    note(
-      "JSON 형식의 텍스트 변환만 지원합니다. 확장은 네트워크·파일·명령 실행 권한이 없습니다. 실행 전 변경 내용을 확인하세요.",
-    ) +
-      btn("installPlugin", "파일에서 설치 · 업데이트", "open") +
-      btn("examplePlugin", "예제 설치 · 로그 정리", "code") +
-      (native ? btn("pluginFolder", "확장 폴더 열기", "open") : "") +
-      btn(
-        "safeStart",
-        get("noPlugins", false) ? "확장 사용 재개" : "모든 확장 끄기",
-        "settings",
-      ) +
-      '<input hidden id="pluginFile" type="file" accept=".json"><hr>' +
-      installed
-        .map(
-          (x, i) =>
-            "<h4>" +
-            esc(x.name) +
-            " · " +
-            esc(x.version) +
-            "</h4>" +
-            note(esc(x.author) + " · " + x.steps.length + "단계") +
-            (!x.disabled && !get("noPlugins", false)
-              ? btn("runPlugin:" + i, "변경 미리보기", "play")
-              : "") +
-            '<div class="row">' +
-            btn("togglePlugin:" + i, x.disabled ? "활성화" : "비활성화") +
-            btn("deletePlugin:" + i, "삭제", "del") +
-            "</div>",
-        )
-        .join(""),
-    "확장과 실행",
-  );
+function pluginPane(tab = "browse", query = "") {
+  const paused = get("noPlugins", false);
+  const tabs = [
+    ["browse", "탐색"], ["installed", "설치됨 " + installed.length],
+    ["updates", "업데이트 " + pluginRows(installed, "updates", "").length],
+  ];
+  show("plugins", "확장 관리", `
+    <div id="market">
+      <input id="extQuery" type="search" aria-label="확장 검색" placeholder="이름, 설명, 작성자 검색">
+      <div class="extTabs">${tabs.map(([key, label]) =>
+        `<button aria-pressed="${tab === key}" data-tab="${key}">${label}</button>`).join("")}</div>
+      <div class="extTools">
+        ${btn("installPlugin", "파일에서 설치", "open", "", "JSON 파일에서 설치 · 업데이트")}
+        ${native ? btn("pluginFolder", "", "panel", "", "확장 폴더 열기") : ""}
+        ${btn("safeStart", paused ? "전체 재개" : "전체 끄기")}
+      </div>
+      <input hidden id="pluginFile" type="file" accept=".json">
+      ${paused ? note("모든 확장 실행이 중지되었습니다.") : ""}
+      <div id="extList" aria-live="polite"></div>
+    </div>`, "확장과 실행");
+  const search = $("extQuery");
+  search.value = query;
+  for (const button of $("market").querySelectorAll("[data-tab]"))
+    button.onclick = () => pluginPane(button.dataset.tab, search.value);
+  function render() {
+    const items = pluginRows(installed, tab, search.value);
+    const hint = tab === "updates" ? "앱에 포함된 버전과 비교합니다. 외부 확장은 파일에서 설치로 업데이트하세요."
+      : tab === "browse" ? "Quire에 포함된 확장 · 오프라인 설치" : "실행 전 변경 내용을 미리 볼 수 있습니다.";
+    $("extList").innerHTML = `<div class="extHint">${hint}</div>` +
+      (items.map(({item, icon: glyph, description, local, index, update}) => {
+        const actions = [];
+        if (!local || update)
+          actions.push(btn("catalogInstall:" + catalog.findIndex(c => c.item.id === item.id),
+            update ? "업데이트" : "설치", "", "extPrimary"));
+        if (local && !local.disabled && !paused)
+          actions.push(btn("runPlugin:" + index, "변경 미리보기", "play"));
+        if (tab === "installed")
+          actions.push(btn("togglePlugin:" + index, local.disabled ? "활성화" : "끄기"),
+            btn("deletePlugin:" + index, "", "del", "", "삭제"));
+        else if (local && !actions.length)
+          actions.push(btn("managePlugins", "설치됨 · 관리"));
+        return `<article><span class="extIcon">${icon(glyph)}</span><div>
+          <strong>${esc(item.name)}</strong>
+          <small>${esc(item.author)} · ${update ? esc(local.version) + " → " : ""}${esc(item.version)}${local?.disabled ? " · 꺼짐" : ""}</small>
+          <div>${esc(description || item.id + " · " + item.steps.length + "단계")}</div>
+          <div class="extActions">${actions.join("")}</div></div></article>`;
+      }).join("") || note(search.value.trim() ? "일치하는 확장이 없습니다." :
+        tab === "updates" ? "사용 가능한 업데이트가 없습니다." : "탐색에서 확장을 설치하세요."));
+  }
+  search.oninput = render;
+  render();
+  search.focus({preventScroll:true});
   $("pluginFile").onchange = async (e) => {
     try {
       const f = e.target.files[0];
@@ -2983,7 +3001,7 @@ function installPlugin(raw) {
     .filter((x) => x.id !== item.id)
     .concat({ ...item, disabled: old?.disabled || false });
   savePlugins();
-  pluginPane();
+  pluginPane("installed");
 }
 async function previewPlugin(item) {
   if (!item || item.disabled || get("noPlugins", false))
@@ -5814,26 +5832,29 @@ async function go(cmd) {
       case "plugins":
         pluginPane();
         break;
-      case "examplePlugin":
-        installPlugin(samplePlugin);
+      case "managePlugins":
+        pluginPane("installed");
+        break;
+      case "catalogInstall":
+        installPlugin(catalog[+arg].item);
         break;
       case "installPlugin":
         $("pluginFile").click();
         break;
       case "safeStart":
         set("noPlugins", !get("noPlugins", false));
-        pluginPane();
+        pluginPane($("market").querySelector("[aria-pressed=true]").dataset.tab, $("extQuery").value);
         break;
       case "togglePlugin":
         installed[arg].disabled = !installed[arg].disabled;
         savePlugins();
-        pluginPane();
+        pluginPane($("market").querySelector("[aria-pressed=true]").dataset.tab, $("extQuery").value);
         break;
       case "deletePlugin":
         if (confirm("확장을 삭제할까요?")) {
           installed.splice(+arg, 1);
           savePlugins();
-          pluginPane();
+          pluginPane($("market").querySelector("[aria-pressed=true]").dataset.tab, $("extQuery").value);
         }
         break;
       case "runPlugin":
