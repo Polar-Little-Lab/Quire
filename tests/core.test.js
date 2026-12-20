@@ -159,3 +159,22 @@ test("plugin checks", () => {
   assert.equal(newer("1.10.0", "1.9.9"), true);
   assert.equal(newer("1.9.0", "1.9.1"), false);
 });
+
+import { catalog, rows as catalogRows } from "../src/catalog.js";
+test("extension catalog executes the six advertised transformations", () => {
+  const cases = [
+    ["a  \n\na\nb", "a\nb"], ["b\na\nb", "a\nb"], ["  a  ", "  a"],
+    ["x\ty", "x    y"], ["A\nB", "> A\n> B"], ["a, b,c", "a\nb\nc"],
+  ];
+  assert.equal(new Set(catalog.map(x => x.item.id)).size, cases.length);
+  catalog.forEach(({item}, i) => assert.equal(macro(cases[i][0], item.steps), cases[i][1]));
+});
+test("extension search and author/version checks", () => {
+  const item = catalog[0].item;
+  const old = {...item, version:"0.9.0", disabled:true};
+  assert.equal(catalogRows([], "browse", "MARKDOWN").length, 1);
+  assert.equal(catalogRows([old], "installed", "로그")[0].local.disabled, true);
+  assert.equal(catalogRows([old], "updates", "").length, 1);
+  for (const local of [item, {...old, author:"other"}, {...item, version:"2.0.0"}])
+    assert.equal(catalogRows([local], "updates", "").length, 0);
+});
