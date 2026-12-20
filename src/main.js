@@ -1,3 +1,5 @@
+import {installChoices} from "./choice.js";
+installChoices()
 import {prettyXML} from "./xmlFormat.js"
 import {readApi} from "./notepadXml.js"
 import {readMacros} from "./shortcuts.js"
@@ -76,7 +78,7 @@ import { tags as t } from "@lezer/highlight";
 import { MergeView } from "@codemirror/merge";
 import {
   Image as ImageIcon, ChevronRight, RefreshCw, Folder,
-  Rows2,
+  ListTree, Rows2,
   FilePlus,
   FolderOpen,
   Save,
@@ -117,17 +119,18 @@ import {
 } from "lucide";
 import { encode, decode, encodings, ends } from "./codec.js";
 import { apply, formatJSON } from "./core.js";
-import { lessons, guide, sample } from "./guide.js";
+import { regexGuide } from "./regexGuide.js";
+import { guide } from "./guide.js";
 import { commandIcons } from "./commandIcons.js";
 const icons = {
   ...commandIcons,
   image:ImageIcon,caret:ChevronRight,refresh:RefreshCw,folderClosed:Folder,
-  below: Rows2,
+  below: Rows2, togglePreview:BookOpen,
   new: FilePlus,
   open: FolderOpen,
   save: Save,
   split: Columns2,
-  side: PanelLeft,
+  side: ListTree,
   find: Search,
   settings: Settings2,
   help: CircleHelp,
@@ -189,19 +192,19 @@ function btn(id, text = "", ico = "", cls = "", tip = "") {
   return `<button type="button" data-op="${id}" class="${cls}" ${tip&&tip!==text?'title="'+esc(tip)+'"':""} aria-label="${esc(tip || text)}">${icon(ico)}${text}</button>`;
 }
 function select(id, opts, val) {
+  const label = {colorSlot:"표시 색상",algorithm:"해시 알고리즘",backupMode:"저장 전 백업"}[id];
   return (
-    '<select aria-label="' +
-    id +
-    '" id="' +
+    '<select aria-haspopup="listbox" aria-expanded="false" ' +
+    (label ? 'aria-label="' + label + '" ' : '') + 'id="' +
     id +
     '">' +
     opts
       .map(
         (x) =>
-          "<option " +
+          '<option value="'+esc(x)+'" ' +
           (x === val ? "selected" : "") +
           ">" +
-          esc(x) +
+          esc(id==="sqlDialect"?({sql:"SQL",mysql:"MySQL",mariadb:"MariaDB",postgresql:"PostgreSQL",plsql:"PL/SQL",transactsql:"Transact-SQL",sqlite:"SQLite"})[x]:x) +
           "</option>",
       )
       .join("") +
@@ -264,7 +267,6 @@ let docs = [],
   watching,
   pending = 0,
   stick = true,
-  activeLesson = 0,
   taskSerial = 0;
 async function replayBoost(p){
   let text=p.text, pos=p.cursor, anchor=p.anchor, completed=0, stopped=false
@@ -784,9 +786,9 @@ function attachPreview(d,i) {
   box.id="preview"+i;
   box.className="readPanel";
   box.innerHTML='<div class="readTools">'+icon(d.lang==="JSON"?"json":"book")+
-    (d.lang==="JSON"?"정렬 미리보기":"문서 미리보기")+'<span class="end"></span>'+
-    (d.lang==="JSON"?btn("applyJSON","본문에 적용","check"):"")+
-    btn("togglePreview","","x","","미리보기 닫기")+
+    '<span class="previewTitle">'+(d.lang==="JSON"?"정렬 미리보기":"문서 미리보기")+'</span>'+
+    (d.lang==="JSON"?btn("applyJSON","<span>본문에 적용</span>","check","","본문에 적용"):"")+
+    btn("closePreview","","x","","미리보기 닫기")+
     '</div><p class="previewError" role="status" hidden></p><article tabindex="0" aria-label="문서 미리보기"></article>';
   host.parentElement.append(box);
   refreshPreview(d,i);
@@ -1303,9 +1305,8 @@ function tabs() {
         .filter(x=>x===d||!floating?.moved||x!==floating.d)
         .map((x) => item(x, x === d))
         .join("") +
-      btn("new", "", "plus", "", "새 문서") +
-      btn("paneMenu", "", "split", "end", "분할 및 복제") +
-      (views.length > 1 ? btn("merge", "", "x", "", "영역 합치기") : "");
+
+      (views.length > 1 ? btn("merge", "", "x", "end", "영역 합치기") : "");
     const a = $("tabs" + i).querySelector(".chosen");
     if (a) {
       const p = a.parentNode;
@@ -1331,6 +1332,11 @@ function tabs() {
 }
 function status() {
   if (!current) return;
+  const toggle=$("previewSwitch")
+  if(toggle){
+    toggle.hidden=!supportsPreview(current)
+    toggle.setAttribute("aria-pressed",String(!!current.preview))
+  }
   const s = current.state,
     m = s.selection.main,
     l = s.doc.lineAt(m.head);
@@ -1356,7 +1362,6 @@ function status() {
             (virtual ? " +" + virtualCount : ""),
         )
       : "") +
-    (supportsPreview(current) ? btn("togglePreview",current.preview?"원문만":"미리보기",current.preview?"file":"book") : "") +
     btn("language", current.lang, "code") +
     (current.large ? "경량 모드" : "") +
     (record ? btn("record", "기록 중 · " + ops.length, "stop", "record") : "") +
@@ -1397,6 +1402,7 @@ function look() {
     btn("save", "", "save", "", "저장") +
     '<strong id="title"></strong><span class="end"></span>' +
     btn("find", "", "find", "", "찾기") +
+    '<button id="previewSwitch" type="button" data-op="togglePreview" hidden>'+icon("book")+'미리보기</button>'+
     btn("split", "", "split", "", "화면 분할") +
     btn("help", "가이드", "help") +
     btn("plugins", "", "plugins", "", "확장 관리") +
@@ -1406,17 +1412,13 @@ function look() {
     ["col", "열 편집"],
     ["complete", "자동 완성"],
     ["outline", "함수 목록"],
-    ["language", "언어 및 사용자 정의"],
-    ["clips", "클립보드 기록"],
-    ["keys", "단축키 지정"],
+    ["language", "언어"],
     ["replace", "바꾸기"],
     ["folder", "파일 검색", "find"],
     ["macro", "매크로"],
     ["marks", "북마크"],
-    ["tailmenu", "모니터링", "tail"],
     ["compare", "비교"],
     ["extras", "편집 도구", "json"],
-    ["map", "문서 맵"],
   ]
     .map(([id, label, ic]) => btn(id, "<span>"+esc(label)+"</span>", ic || id, "", label))
     .join("");
@@ -1517,148 +1519,17 @@ function recordOp(o) {
   }
 }
 
-function help(page = "연습장", custom = false) {
-  if (!guide[page]) page = "연습장";
-  const links = ["연습장", ...Object.keys(guide)]
-    .map((n) =>
-      btn(
-        "help:" + n,
-        n,
-        n === "연습장" ? "play" : "book",
-        n === page ? "chosen" : "",
-      ),
-    )
-    .join("");
-  const body =
-    page === "연습장"
-      ? `<h2>찾기와 바꾸기 연습장</h2>${note("여기서는 연습용 텍스트만 바뀝니다. 예제를 고르거나 직접 수정해 보세요.")}
- ${select(
-   "example",
-   lessons.map((l) => l[0]),
-   lessons[activeLesson][0],
- )}<div id="explain"></div>
- <div class="duo">${field("찾기", '<input id="pattern" spellcheck="false">')}${field("바꾸기", '<input id="sub" spellcheck="false">')}</div>
- <div class="row">${check("isrx", "정규식", true)}${check("iscase", "대소문자 구분", true)}${btn("help:정규식 기준", "문법 보기", "info", "end")}</div>
- <div class="duo">${field("연습용 원문", '<textarea id="exercise" spellcheck="false"></textarea>')}${field("예상 결과", '<pre id="result"></pre>')}</div>
- <div class="row"><span id="demoCount" aria-live="polite"></span>${btn("lessonReset", "초기화", "", "end")}${action("use", "내 문서의 찾기 창으로")}</div>`
-      : "<h2>" +
-        (page==="정규식 기준"?"정규식 가이드":page) +
-        "</h2>" +
-        (page==="정규식 기준"?'<div class="regexExample"><strong>날짜 순서 바꾸기</strong><div>찾기 <code>([0-9]{4})-([0-9]{2})-([0-9]{2})</code></div><div>바꾸기 <code>$3/$2/$1</code></div><div>2026-12-20 → 20/12/2026</div></div>':"") +
-        guide[page]
-          .map(([t, b]) => "<h4>" + esc(t) + "</h4>" + note(esc(b)))
-          .join("");
-  modal(
-    "가이드 및 FAQ",
-    '<div class="lesson"><aside>' +
-      links +
-      (page === "연습장" ? btn("demo", "연습용 파일 열기", "book") : "") +
-      '</aside><div class="lessonbody">' +
-      body +
-      "</div></div>",
-    true,
-  );
-  if (page === "연습장") {
-    $("example").onchange = () => {
-      activeLesson = $("example").selectedIndex;
-      lesson();
-    };
-    for (let id of ["pattern", "sub", "exercise", "isrx", "iscase"])
-      $(id).oninput = tryLesson;
-    lesson(custom);
-  }
-}
-const explainTokens = [
-  [["PAID", "같은 글자를 찾음"]],
-  [
-    ["[^0-9]", "숫자 이외"],
-    ["+", "하나 이상"],
-    ["빈칸", "삭제"],
-  ],
-  [
-    ["tx=", "그대로 찾기"],
-    ["( )", "첫 번째 묶음"],
-    ["[0-9]+", "연속된 숫자"],
-    ["$1", "기억한 숫자"],
-  ],
-  [
-    ["^", "행 시작"],
-    [".*", "글자 0개 이상"],
-    ["ERROR", "찾는 단어"],
-    ["$", "행 끝"],
-  ],
-  [
-    ["([^,\\n]+)", "쉼표 전후 값"],
-    ["$2", "두 번째 값"],
-    ["$1", "첫 번째 값"],
-  ],
-  [
-    ["\\.", "마침표"],
-    ["log", "글자 그대로"],
-    ["$", "행 끝"],
-  ],
-  [
-    ["^", "행 시작"],
-    ["([0-9]+)", "숫자 묶음"],
-    ["$", "행 끝"],
-    ["$1", "꺼내 쓸 값"],
-  ],
-];
-function lesson(custom = false) {
-  const [, f, r, rx, s, exp] = lessons[activeLesson];
-  $("pattern").value = custom ? query.find : f;
-  $("sub").value = custom ? query.replace : r;
-  $("isrx").checked = custom ? query.rx : rx;
-  $("iscase").checked = custom ? query.exact : true;
-  $("exercise").value = s;
-  $("explain").textContent = custom
-    ? "현재 검색식을 연습용 원문에서 확인합니다."
-    : exp;
-  if (!custom)
-    $("explain").innerHTML +=
-      '<div class="tokens">' +
-      explainTokens[activeLesson]
-        .map(
-          ([symbol, meaning]) =>
-            "<span><code>" + esc(symbol) + "</code>" + meaning + "</span>",
-        )
-        .join("") +
-      "</div>";
-  tryLesson();
-}
-function demoQuery() {
-  return {
-    find: $("pattern").value,
-    replace: $("sub").value,
-    rx: $("isrx").checked,
-    exact: $("iscase").checked,
-  };
-}
-let demoID = 0;
-async function tryLesson() {
-  let id = ++demoID,
-    el = $("result"),
-    c = $("demoCount");
-  $("modal").querySelector("[data-op=use]").disabled = true;
-  try {
-    const { output, result } = await run({
-      ...demoQuery(),
-      text: $("exercise").value,
-      demo: true,
-    });
-    if (id !== demoID) return;
-    if (!el.isConnected) return;
-    $("modal").querySelector("[data-op=use]").disabled = !$("pattern").value;
-    el.textContent = output;
-    c.textContent = result.length + "건 일치";
-    c.className = "";
-  } catch (e) {
-    if (id === demoID) {
-      el.textContent = "";
-      c.textContent = e.message;
-      c.className = "warn";
-    }
-  }
+function help(page="기본과 단축키") {
+  const first="기본과 단축키"
+  if(!Object.hasOwn(guide,page))page=first
+  const title=n=>n==="정규식 기준"?"정규식 가이드":n
+  const links=[first,...Object.keys(guide).filter(n=>n!==first)].map(n=>
+    btn("help:"+n,title(n),"book",n===page?"chosen":"")).join("")
+  const body=page==="정규식 기준"?regexGuide():
+    guide[page].map(([t,b])=>"<h4>"+esc(t)+"</h4>"+note(esc(b))).join("")
+  modal("가이드 및 FAQ",'<div class="lesson"><aside>'+links+
+    '</aside><div class="lessonbody" tabindex="0"><h2>'+title(page)+'</h2>'+body+"</div></div>",true)
+  $("modal").querySelector(".lesson aside .chosen").setAttribute("aria-current","page")
 }
 let searchRange=null,incrementTimer
 function resetSearch() {
@@ -3168,7 +3039,7 @@ function pluginPane(tab = "browse", query = "") {
       ${native ? '<button id="refreshCatalog" data-op="refreshCatalog">GitHub 목록 새로고침</button>' : ""}
       <div class="extTools">
         ${btn("installPlugin", "파일에서 설치", "open", "", "JSON 파일에서 설치 · 업데이트")}
-        ${native ? btn("pluginFolder", "", "panel", "", "확장 폴더 열기") : ""}
+        ${native ? btn("pluginFolder", "", "open", "", "확장 폴더 열기") : ""}
         ${btn("safeStart", paused ? "전체 재개" : "전체 끄기")}
       </div>
       <input hidden id="pluginFile" type="file" accept=".json">
@@ -4411,6 +4282,7 @@ function settingsMenu() {
     ["tabOptions", "탭 관리"],
     ["popout", "동기화 창에서 편집"],
     ["paneMenu", "분할 · 복제 · 동기화"],
+    ...(supportsPreview(current)?[["togglePreview",current.preview?"문서 미리보기 닫기":"문서 미리보기 열기"]]:[]),
     ["tree", "폴더 열기"],
     ["recovery", "세션과 복구"],
     ["compare", "파일 비교"],
@@ -5474,16 +5346,6 @@ async function go(cmd) {
         break;
       case "regexGuide":
         help("정규식 기준");break;
-      case "lessonReset":
-        lesson();
-        break;
-      case "use":
-        query = demoQuery();
-        hide();
-        resetSearch();
-        findBar(true);
-        await nextHit(1);
-        break;
       case "side":
       case "map":
       case "wrap":
@@ -5521,23 +5383,6 @@ async function go(cmd) {
       case "close":
         closeDoc(d || current);
         break;
-      case "demo": {
-        hide();
-        const log = make("events.log", sample);
-        make(
-          "orders.sql",
-          "SELECT order_id, amount\\nFROM orders\\nWHERE order_id IN (\\n    'A-2048',\\n    'A-2051',\\n    'A-2056'\\n)\\nAND status = 'PAID';".replaceAll(
-            "\\n",
-            "\n",
-          ),
-        );
-        make(
-          "response.json",
-          '{\n  "order_id": "A-2048",\n  "amount": 32000,\n  "status": "PAID"\n}',
-        );
-        switchTo(log);
-        break;
-      }
       case "undo":
         undo(v());
         break;
@@ -6565,9 +6410,10 @@ async function go(cmd) {
         );
         $("sqlDialect").onchange=e=>set("sqlDialect",e.target.value);
         break;
+      case "closePreview":
       case "togglePreview":
         if (supportsPreview(current)) {
-          current.preview = !current.preview;
+          current.preview = k!=="closePreview"&&!current.preview;
           views.forEach(({d,view},i)=>{
             if(d!==current)return;
             $("preview"+i)?.remove();
@@ -6575,6 +6421,7 @@ async function go(cmd) {
             view.requestMeasure();
           });
           status();
+          v().focus();
         }
         break;
       case "applyJSON":
