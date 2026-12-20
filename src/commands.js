@@ -36,7 +36,7 @@ export const cmds = {
   SEARCH_SELECTMATCHINGBRACES: ["짝 괄호까지 선택", v=>jumpBracket(v,true)],
   CURSOR_START: ["문서 시작으로", cursorDocStart],
   CURSOR_END: ["문서 끝으로", cursorDocEnd],
-  EDIT_SELECTALL: ["모두 선택", selectAll],
+  EDIT_SELECTALL: ["문서 전체 선택", selectAll],
   VIEW_FOLDALL: ["전체 접기", foldAll],
   VIEW_UNFOLDALL: ["전체 펼치기", unfoldAll],
   VIEW_FOLD_CURRENT: ["현재 블록 접기", foldCode],

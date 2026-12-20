@@ -875,8 +875,8 @@ button:disabled {
 .mutedPane {
   display: none !important;
 }
-.pane[data-edge]:after {
-  content: "여기에 놓기";
+.canvas[data-edge]:after {
+  content: attr(data-drop-label);
   display: grid;
   place-items: center;
   color: var(--blue);
@@ -889,16 +889,16 @@ button:disabled {
   background: color-mix(in srgb, var(--tint) 78%, transparent);
   border: 2px solid var(--blue);
 }
-.pane[data-edge="left"]:after {
+.canvas[data-edge="left"]:after {
   right: 50%;
 }
-.pane[data-edge="right"]:after {
+.canvas[data-edge="right"]:after {
   left: 50%;
 }
-.pane[data-edge="top"]:after {
+.canvas[data-edge="top"]:after {
   bottom: 50%;
 }
-.pane[data-edge="bottom"]:after {
+.canvas[data-edge="bottom"]:after {
   top: 50%;
 }
 #files {
@@ -1650,3 +1650,13 @@ dialog:has(.previewPage) {width:min(740px,94vw)}
   .detailPage {padding:16px;gap:14px}
   .detailPage .dialogActions button {padding-inline:10px}
 }
+
+.tabTip {font-size:13px;color:var(--dim);line-height:1.55;padding-inline:10px}
+.tablist button[draggable],.tab .filename {cursor:grab}
+.canvas {position:relative}
+.draggingTab .tabs[style*="--insert-x"]::after {
+  content:"";position:absolute;top:3px;bottom:3px;left:var(--insert-x);width:3px;
+  border-radius:3px;background:var(--blue);transform:translateX(-50%);z-index:7;pointer-events:none;
+}
+.draggingTab.t1.side .pane:only-child .tabs {display:flex}
+.draggingTab #modal:has(.tabbox),.draggingTab #modal:has(.tabbox)::backdrop {opacity:0}

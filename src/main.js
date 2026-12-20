@@ -14,6 +14,7 @@ import {parseExtraPairs,parseSettings,readStyles,readLanguage,writeLanguage} fro
 import {bytePosition,columnPosition} from "./position.js";
 import {lineCommand} from "./lineCommands.js";
 import { tagPairs } from "./visual.js";
+import {installTabDrag} from "./tabDrag.js";
 import { tabOrder } from "./tabOrder.js";
 import { closeBrackets, closeBracketsKeymap } from "@codemirror/autocomplete";
 import { indentUnit } from "@codemirror/language";
@@ -618,7 +619,7 @@ function init(d, text) {
             ) {
               if (tr.startState.selection.ranges.length > 1) {
                 record = false;
-                toast("여러 커서 기록은 열 편집 명령을 이용하세요.");
+                toast("다중 커서 입력은 기록되지 않습니다. 열 편집을 사용하세요.");
                 break;
               }
               tr.changes.iterChanges((a, b, c, e, ins) =>
@@ -997,13 +998,13 @@ function switchTo(d, split = false) {
   mount();
   v().focus();
 }
-function splitAt(d, node, edge = "right", keep = false) {
+function splitAt(d, node, edge = "right", keep = false, origin = null) {
   if (!node || !d) return;
-  if (d.page && node.id === d.id)
+  if (edge !== "center" && d.page && node.id === d.id)
     throw Error("대용량 창은 복제할 수 없습니다.");
-  const source =
+  const source = origin ||
     leaves().find((n) => n !== node && n.tabs.includes(d.id)) || node;
-  if (!keep && (source !== node || source.tabs.length > 1)) {
+  if (!keep && (source !== node || (edge !== "center" && source.tabs.length > 1))) {
     source.tabs = source.tabs.filter((id) => id !== d.id);
     if (source.id === d.id) {
       source.id = source.tabs[0];
@@ -1191,11 +1192,15 @@ function tabOptions() {
     "탭 관리",
     `<div class="tabbox">
   ${searchField("tabQuery", "파일 이름 검색")}
-  <div class="tabactions">${btn("pin", current.pin ? "고정 해제" : "현재 탭 고정", "marks")}${btn("popout", "동기화 창에서 편집", "panel")}${btn("closeClean", "고정되지 않은 다른 저장 탭 닫기", "x")}</div>
-  <div class="tabcount" aria-live="polite"></div><div class="tablist">${docs.map((x) => btn("jump:" + x.id, "<span>" + esc(x.name) + (x.dirty ? " •" : "") + "</span>" + (x === current ? "<small>현재 탭</small>" : ""), x.pin ? "marks" : "file", x === current ? "selected" : "", x.name)).join("")}</div></div>`,
+  <div class="tabactions">${btn("pin", current.pin ? "고정 해제" : "현재 탭 고정", "marks")}${btn("popout", "동기화 창에서 편집", "panel")}${btn("closeClean", "저장된 다른 탭 닫기 · 고정 탭 제외", "x")}</div>
+  <div class="tabcount" aria-live="polite"></div><div class="tabTip">탭 막대로 끌면 이동하고, 본문으로 끌면 화면이 나뉩니다.</div><div class="tablist">${docs.map((x) => btn("jump:" + x.id, "<span>" + esc(x.name) + (x.dirty ? " •" : "") + "</span>" + (x === current ? "<small>현재 탭</small>" : ""), x.pin ? "marks" : "file", x === current ? "selected" : "", x.name)).join("")}</div></div>`,
   );
   const q = $("tabQuery"),
     rows = [...$("modal").querySelectorAll(".tablist button")];
+  for(const row of rows) {
+    row.draggable=true;
+    row.dataset.doc=row.dataset.op.slice(5);
+  }
   let filtered = rows;
   (q.oninput = () => {
     filtered = rows.filter(
@@ -1252,7 +1257,7 @@ function paneMenu() {
         : "") +
       (choices ? "<hr><small>오른쪽에 열기</small>" + choices : "") +
       note(
-        "탭을 편집 영역의 가장자리에 끌어 놓으세요. F6으로 영역 이동, ⇧⌘Enter로 확대합니다.",
+        "탭 막대에 놓으면 순서가 바뀝니다. 본문에 놓으면 표시된 방향으로 분할됩니다. F6으로 영역을 옮기고 ⇧⌘Enter로 확대하세요.",
       ) +
       "</div>",
   );
@@ -1303,7 +1308,7 @@ function tabs() {
     ];
   schedule();
   const item = (d, active, side = false) =>
-    `<div draggable="true" data-doc="${d.id}" class="tab ${d.color >= 0 && d.color < 5 ? "tabTone" + d.color : ""} ${active ? "chosen" : ""}">${btn("tab:" + d.id, fileLabel(d.name) + (d.lock ? " · 읽기 전용" : ""), d.pin ? "marks" : side ? "file" : "", "filename", d.name)}${d.dirty ? '<i class="dirty"></i>' : ""}${btn("close:" + d.id, "", "x", "tiny", "닫기")}</div>`;
+    `<div draggable="true" data-doc="${d.id}" ${d.pin ? "data-pinned" : ""} class="tab ${d.color >= 0 && d.color < 5 ? "tabTone" + d.color : ""} ${active ? "chosen" : ""}">${btn("tab:" + d.id, fileLabel(d.name) + (d.lock ? " · 읽기 전용" : ""), d.pin ? "marks" : side ? "file" : "", "filename", d.name)}${d.dirty ? '<i class="dirty"></i>' : ""}${btn("close:" + d.id, "", "x", "tiny", "닫기")}</div>`;
   views.forEach(({ d }, i) => {
     $("pane" + i).classList.toggle("focus", i === focus);
     $("tabs" + i).innerHTML =
@@ -1334,7 +1339,7 @@ function tabs() {
     "<hr>" +
     btn("tree", "폴더 열기", "open") +
     explorer() +
-    btn("folder", "폴더에서 찾기", "find") +
+    btn("folder", "여러 파일 검색", "find") +
     btn("recovery", "세션과 복구", "undo");
   $("title").textContent = current.name + (current.dirty ? " •" : "");
   document.title = current.name + " — Quire";
@@ -1349,6 +1354,8 @@ function status() {
   const s = current.state,
     m = s.selection.main,
     l = s.doc.lineAt(m.head);
+  const ranges=s.selection.ranges;
+  const selected=ranges.length>1 ? ranges.reduce((n,r)=>n+Number(!r.empty),0) : 0;
   $("status").innerHTML =
     btn(
       "recovery",
@@ -1367,7 +1374,7 @@ function status() {
     (modeOverwrite || virtual
       ? btn(
           "typeMode",
-          (modeOverwrite ? "OVR" : "INS") +
+          (modeOverwrite ? "덮어쓰기" : "삽입") +
             (virtual ? " +" + virtualCount : ""),
         )
       : "") +
@@ -1380,8 +1387,8 @@ function status() {
     '<span class="end"></span>' +
     btn(
       "goto",
-      s.selection.ranges.length > 1
-        ? "커서 " + s.selection.ranges.length + "개"
+      ranges.length > 1
+        ? [selected ? selected+"곳 선택" : "",selected<ranges.length ? "커서 "+(ranges.length-selected)+"개" : ""].filter(Boolean).join(" · ")
         : l.number +
             "행 " +
             (m.head - l.from + 1) +
@@ -1390,7 +1397,7 @@ function status() {
     ) +
     btn("format", current.enc) +
     btn("format", current.eol) +
-    btn("wrap", pref.wrap ? "줄바꿈 켬" : "줄바꿈 끔");
+    btn("wrap", pref.wrap ? "자동 줄바꿈 켬" : "자동 줄바꿈 끔");
 }
 // Match the actual toolbar surface, including the dimming layer behind dialogs.
 let lastChrome;
@@ -1428,7 +1435,7 @@ function look() {
   $("nav").innerHTML =
     '<div class="logo"><img alt="" width="32" height="32" src="data:image/svg+xml,' + encodeURIComponent(APP_ICON) + '">Quire</div>' +
     btn("side", "", "side", "", "문서 목록") +
-    btn("tabOptions", "", "compare", "", "탭 관리") +
+    btn("tabOptions", "", "tabOptions", "", "탭 관리") +
     btn("new", "", "new", "", "새 문서") +
     btn("open", "", "open", "", "열기") +
     btn("save", "", "save", "", "저장") +
@@ -1446,10 +1453,10 @@ function look() {
     ["outline", "함수 목록"],
     ["language", "언어"],
     ["replace", "바꾸기"],
-    ["folder", "파일 검색", "find"],
+    ["folder", "여러 파일 검색", "find"],
     ["macro", "매크로"],
     ["marks", "북마크"],
-    ["compare", "비교"],
+    ["compare", "파일 비교"],
     ["extras", "편집 도구", "json"],
   ]
     .map(([id, label, ic]) => btn(id, "<span>"+esc(label)+"</span>", ic || id, "toolCommand", label))
@@ -1557,7 +1564,7 @@ function change(changes) {
   if (current.lock) throw Error("읽기 전용입니다.");
   if (current.page && (!current.page.edit || current.page.busy))
     throw Error("읽기 전용입니다.");
-  if (current === watching) throw Error("먼저 모니터링을 중지하세요.");
+  if (current === watching) throw Error("먼저 로그 추적을 중지하세요.");
   const mapped = current.state.changes(changes);
   const head = mapped.mapPos(current.state.selection.main.head, 1);
   v().dispatch({
@@ -1671,7 +1678,7 @@ function findBar(repl = false, incremental=false) {
   const el = $("findbar");
   el.hidden = false;
   el.innerHTML = `<div class="row">${btn("reveal", "", "down", "", "바꾸기 표시 전환")}<input id="needle" placeholder="찾을 내용" aria-label="찾을 내용" spellcheck="false" value="${esc(query.find)}">${btn("case", "Aa", "", query.exact ? "chosen" : "", "대소문자 구분")}${btn("regex", ".* 정규식", "", query.rx ? "chosen" : "", "정규식 사용")}<small id="count"></small>${btn("prev", "", "up", "", "이전")}${btn("next", "", "down", "", "다음")}${btn("regexGuide", "<span>정규식 가이드</span>", "book","regexGuide","정규식 가이드")}${btn("endfind", "", "x", "", "닫기")}</div>
- <div id="replacebar" class="row" ${repl ? "" : "hidden"}><textarea id="substitute" rows="1" placeholder="바꿀 내용" aria-label="바꿀 내용"></textarea>${btn("one", "한 건 바꾸기")}${action("all", "모두 바꾸기")}${btn("folder", "파일 검색")}</div>`;
+ <div id="replacebar" class="row" ${repl ? "" : "hidden"}><textarea id="substitute" rows="1" placeholder="바꿀 내용" aria-label="바꿀 내용"></textarea>${btn("one", "한 건 바꾸기")}${action("all", "모두 바꾸기")}${btn("folder", "여러 파일 검색")}</div>`;
 
   el.insertAdjacentHTML("beforeend",'<div class="row search-options">'+check("inSelection","선택 영역만",previousScope)+check("findWhole","단어 단위",!!query.whole)+check("findExtended","특수 문자",!!query.ext)+check("findWrap","처음부터 다시",query.wrap!==false)+check("incremental","즉시 찾기",incremental)+(native?check("boost","고급 정규식",false):"")+'</div>')
   syncRegexOptions();
@@ -1783,7 +1790,7 @@ function col() {
   show(
     "col",
     "열 편집",
-    `<small>${ranges.length}개 영역 선택</small><div class="row">${btn("multiUp", "위 커서")}${btn("multiDown", "아래 커서")}${btn("multiAll", "같은 값 모두")}</div>${field("작업", select("colmode", ["앞에 추가", "뒤에 추가", "번호 매기기", "내용 교체"], "앞에 추가"))}${field("삽입할 값 · 번호는 시작값", '<input id="colvalue" placeholder="예시  KR-">')}<div id="numOpts" hidden>${field("증가량", '<input type="number" id="step" value="1">')}${field("반복 행", '<input type="number" min="1" id="repeatNum" value="1">')}${field("최소 자릿수", '<input type="number" min="0" max="64" id="widthNum" value="0">')}${field("진법", select("radix", ["10", "16", "8", "2"], "10"))}</div><h4>결과 미리보기</h4><pre id="colprev"></pre>${action("applyCol", ranges.length + "개 영역에 적용")}${note("여러 줄을 선택하면 각 행 전체에, 여러 커서를 두면 각각 선택한 부분에 적용합니다.")}`,
+    `<small>${ranges.length}개 영역 선택</small><div class="row">${btn("multiUp", "위에 커서 추가")}${btn("multiDown", "아래에 커서 추가")}${btn("multiAll", "일치 항목 모두 선택")}</div>${field("작업", select("colmode", ["앞에 추가", "뒤에 추가", "번호 매기기", "내용 교체"], "앞에 추가"))}${field("삽입할 값 · 번호는 시작값", '<input id="colvalue" placeholder="예시  KR-">')}<div id="numOpts" hidden>${field("증가량", '<input type="number" id="step" value="1">')}${field("반복 행", '<input type="number" min="1" id="repeatNum" value="1">')}${field("최소 자릿수", '<input type="number" min="0" max="64" id="widthNum" value="0">')}${field("진법", select("radix", ["10", "16", "8", "2"], "10"))}</div><h4>결과 미리보기</h4><pre id="colprev"></pre>${action("applyCol", ranges.length + "개 영역에 적용")}${note("여러 줄을 선택하면 각 행 전체에, 여러 커서를 두면 각각 선택한 부분에 적용합니다.")}`,
     "열 편집",
   );
   const state = current.state,
@@ -1870,12 +1877,12 @@ function markPane() {
   show(
     "marks",
     "북마크",
-    btn("toggle", "현재 행 토글", "marks") +
-      btn("markall", "검색 결과 표시", "find") +
-      btn("nextmark", "다음 행 · F2", "down") +
-      btn("copymarks", "표시한 행 복사", "copy") +
-      btn("delmarks", "표시한 행 삭제", "del") +
-      btn("clear", "모두 해제") +
+    btn("toggle", "현재 행 북마크 설정·해제", "marks") +
+      btn("markall", "검색 결과로 북마크 교체", "find") +
+      btn("nextmark", "다음 북마크 · F2", "down") +
+      btn("copymarks", "북마크 행 복사", "copy") +
+      btn("delmarks", "북마크 행 삭제", "del") +
+      btn("clear", "북마크 모두 해제") +
       "<hr><small>" +
       a.length +
       "개 행</small>" +
@@ -2019,11 +2026,11 @@ async function play(list, times = 1) {
 function formatPane() {
   show(
     "format",
-    "인코딩 및 개행",
+    "인코딩 및 줄바꿈",
     note("현재 형식　" + current.enc + " · " + current.eol) +
       field("인코딩", select("enc", encodings, current.enc)) +
       '<pre id="encodingSample" class="output"></pre>' +
-      field("줄바꿈", select("eol", Object.keys(ends), current.eol)) +
+      field("파일 줄바꿈 형식", select("eol", Object.keys(ends), current.eol)) +
       note(
         "문서에 적용한 뒤 저장해야 파일 형식이 바뀝니다. 표현할 수 없는 글자가 있으면 중단합니다.",
       ) +
@@ -2716,7 +2723,7 @@ function applyBatch() {
     batchUndo.push({ d, rev: d.rev, before: p.text });
   }
   switchTo(batchUndo[0].d);
-  toast("완료 · 파일 검색에서 일괄 변경을 되돌릴 수 있습니다.");
+  toast("여러 파일 검색에서 방금 적용한 변경을 되돌릴 수 있습니다.");
 }
 function rollback() {
   if (
@@ -2744,7 +2751,7 @@ function rollback() {
 function tailPane() {
   show(
     "tail",
-    "로그 모니터링",
+    "로그 추적",
     note("2초마다 파일 끝에 추가된 내용을 확인합니다. 추적 중에는 읽기 전용입니다.") +
       (!native && window.showOpenFilePicker && !watching
         ? btn("liveopen", "실시간 파일 선택", "open")
@@ -2756,7 +2763,7 @@ function tailPane() {
       btn("errors", "ERROR 행에 북마크", "marks") +
       btn("copymarks", "북마크 행 복사", "copy") +
       note(
-        "추적 중에는 읽기 전용입니다. 파일이 교체되거나 잘리면 다시 열어 주세요.",
+        "파일이 교체되거나 내용이 잘리면 다시 열어 주세요.",
       ),
     "대용량과 로그",
   );
@@ -2901,14 +2908,14 @@ const clips = [],
     outline: "함수 목록",
     clips: "클립보드 기록",
     macro: "매크로",
-    transforms: "문자 변환",
+    transforms: "문자 변환과 행 정렬",
     complete: "자동 완성",
     compare: "파일 비교",
     tabOptions: "탭 관리",
     language: "언어",
     marks: "북마크",
-    tailmenu: "로그 모니터링",
-    split: "분할",
+    tailmenu: "로그 추적",
+    split: "화면 분할",
     map: "문서 맵",
     recovery: "세션과 복구",
     help: "가이드",
@@ -2936,7 +2943,7 @@ function keysPanel() {
     "keys",
     "단축키",
     note(
-      "명령을 누른 뒤 Ctrl, ⌘ 또는 Alt와 함께 새 키를 누르세요. 운영체제가 가로채는 조합은 피하세요. 삭제 키로 해제합니다.",
+      "명령을 누른 뒤 ⌘, ⌥ 또는 ⌃와 함께 새 키를 누르세요. Mac에서 이미 쓰는 조합은 피하세요. Delete로 해제합니다.",
     ) +
       Object.entries(bindable())
         .map(([id, label]) =>
@@ -3059,9 +3066,7 @@ function filteredTools(id, title, body, tip) {
   );
   $("quick").oninput = (e) => {
     for (const b of $("drawer").querySelectorAll(".inside button"))
-      b.hidden = !b.textContent
-        .toLowerCase()
-        .includes(e.target.value.toLowerCase());
+      b.hidden = !matchesCommand(b,e.target.value);
   };
   $("quick").focus();
 }
@@ -3160,7 +3165,7 @@ function pluginPane(tab = "browse", query = "") {
       <div class="extTools">
         ${btn("installPlugin", "파일에서 설치", "open", "", "JSON 파일에서 설치 · 업데이트")}
         ${native ? btn("pluginFolder", "", "open", "", "확장 폴더 열기") : ""}
-        ${btn("safeStart", paused ? "전체 재개" : "전체 끄기")}
+        ${btn("safeStart", paused ? "확장 실행 재개" : "확장 실행 중지")}
       </div>
       <input hidden id="pluginFile" type="file" accept=".json">
       ${paused ? note("모든 확장 실행이 중지되었습니다.") : ""}
@@ -3176,7 +3181,7 @@ function pluginPane(tab = "browse", query = "") {
     button.onclick = () => pluginPane(button.dataset.tab, search.value);
   function render() {
     const items = pluginRows(installed, tab, search.value, listings());
-    const hint = tab === "updates" ? "내장 및 GitHub 확장을 비교합니다. 직접 받은 파일은 파일에서 설치로 업데이트하세요."
+    const hint = tab === "updates" ? "내장 및 GitHub 확장을 비교합니다. 직접 받은 확장은 ‘파일에서 설치’로 업데이트하세요."
       : tab === "browse" ? ("내장 " + catalog.length + "개 · GitHub " + remote.length + "개" + (remote.length ? " · " + new Date(get("catalogDate",0)).toLocaleDateString("ko-KR") : "")) : "실행 전 변경 내용을 미리 볼 수 있습니다.";
     $("extList").innerHTML = `<div class="extHint">${hint}</div>` +
       (items.map(({item, icon: glyph, description, local, index, update}) => {
@@ -3187,7 +3192,7 @@ function pluginPane(tab = "browse", query = "") {
         if (local && !local.disabled && !paused)
           actions.push(btn("runPlugin:" + index, "변경 미리보기", "play"));
         if (tab === "installed")
-          actions.push(btn("togglePlugin:" + index, local.disabled ? "활성화" : "끄기"),
+          actions.push(btn("togglePlugin:" + index, local.disabled ? "켜기" : "끄기"),
             btn("deletePlugin:" + index, "", "del", "", "삭제"));
         else if (local && !actions.length)
           actions.push(btn("managePlugins", "설치됨 · 관리"));
@@ -3253,7 +3258,7 @@ function previewNotice(item,title,message) {
 }
 async function previewPlugin(item) {
   if (!item || item.disabled || get("noPlugins", false))
-    throw Error("비활성 확장입니다.");
+    throw Error("확장이 꺼져 있습니다. 확장 관리에서 켜 주세요.");
   const d=current, rev=d.rev, m=d.state.selection.main,
     from=m.empty?0:m.from, to=m.empty?doc().length:m.to,
     text=d.state.sliceDoc(from,to);
@@ -3314,16 +3319,16 @@ function toolsPane() {
 
 const actions = {
   reloadDisk: "디스크에서 다시 읽기",
-  multiSelect: "다중 선택 옵션",
+  multiSelect: "같은 내용 찾아 선택",
   colorMarks: "색상으로 표시",
   checksum: "해시값 계산",
   docInfo: "문서 요약",
   moreTabs: "탭 정리와 색상",
   saveAll: "수정한 파일 모두 저장",
   saveCopy: "사본 저장",
-  toggleLock: "읽기 전용 전환",
-  lockAll: "모든 탭 잠금",
-  unlockAll: "모든 탭 잠금 해제",
+  toggleLock: "현재 탭 읽기 전용 전환",
+  lockAll: "모든 탭 읽기 전용 설정",
+  unlockAll: "모든 탭 읽기 전용 해제",
   zoomIn: "확대",
   zoomOut: "축소",
   zoomReset: "기본 크기",
@@ -3331,7 +3336,7 @@ const actions = {
   fullView: "전체 화면",
   blankAbove: "위에 빈 행 삽입",
   joinLines: "선택 행 합치기",
-  maskText: "선택 영역 가리기",
+  maskText: "선택한 글자를 █로 바꾸기",
   insertTime: "날짜와 시간 삽입",
   workspaceTree:"파일 탐색기",
   "direction:rtl":"오른쪽에서 왼쪽으로",
@@ -3370,12 +3375,13 @@ function chooseOccurrences(op) {
     s = state.selection,
     r = s.main,
     word = r.empty ? state.wordAt(r.head) : r;
-  if (!word) throw Error("먼저 검색할 단어를 선택하세요.");
+  if (!word) throw Error("찾을 글자를 드래그하거나 단어 안에 커서를 놓으세요.");
   if (op === "remove") {
     if (s.ranges.length > 1)
       v().dispatch({
         selection: EditorSelection.create(s.ranges.filter((x) => x !== r)),
       });
+    else toast("한 곳만 선택되어 있어요. 본문을 클릭하면 선택이 해제됩니다.");
     return;
   }
   const hits = occurrences(
@@ -3391,10 +3397,10 @@ function chooseOccurrences(op) {
       (h) => !selected.some((x) => h.from < x.to && h.to > x.from),
     );
     const hit = r.empty ? word : free.find((x) => x.from >= r.to) || free[0];
-    if (!hit) return;
+    if (!hit) return toast("더 선택할 항목이 없습니다.");
     next = [...selected.filter((x) => op !== "skip" || x !== r), hit];
   }
-  if (!next.length) throw Error("일치하는 항목이 없습니다.");
+  if (!next.length) throw Error("일치하는 내용이 없습니다. 대소문자와 단어 단위 설정을 확인하세요.");
   v().dispatch({
     selection: EditorSelection.create(
       next.map((x) => EditorSelection.range(x.from, x.to)),
@@ -4183,20 +4189,20 @@ const moreOps = {systemPanel:"파일·검색·성능 설정",incrementalFind:"�
   results: "검색 결과 목록",
   resultNextHit: "다음 검색 결과",
   resultPrevHit: "이전 검색 결과",
-  selNext: "선택값 찾아 다음으로",
-  selPrev: "선택값 찾아 이전으로",
-  volatileNext: "선택값 임시 검색 · 다음",
-  volatilePrev: "선택값 임시 검색 · 이전",
+  selNext: "선택한 내용으로 다음 찾기",
+  selPrev: "선택한 내용으로 이전 찾기",
+  volatileNext: "검색어를 유지하고 다음 찾기",
+  volatilePrev: "검색어를 유지하고 이전 찾기",
   rangeChar: "문자 범위 찾기",
   changedNext: "다음 수정 위치",
   changedPrev: "이전 수정 위치",
   changedClear: "수정 위치 기록 지우기",
   copyPaint: "색상 표시 복사",
   markSearch:"검색 결과 표시",
-  copyFound: "검색 일치 복사",
+  copyFound: "검색 결과 텍스트 복사",
   cutMarks: "북마크 행 잘라내기",
   pasteMarks: "북마크 행 붙여넣기",
-  switches: "공백·개행·들여쓰기 표시",
+  switches: "공백·줄바꿈·들여쓰기 표시",
   folds: "단계별 접기 · 행 숨김",
   mini:"작은 메모 창",topmost:"항상 위",
   focusMode: "집중 모드",
@@ -4210,7 +4216,7 @@ const moreOps = {systemPanel:"파일·검색·성능 설정",incrementalFind:"�
   instanceCopy:"저장한 파일을 독립 창에서 다시 열기",
   moveWindow: "동기화 창으로 이동",
   functionComplete:"함수 이름 자동 완성",
-  typeMode: "덮어쓰기 모드",
+  typeMode: "덮어쓰기 전환",
   virtualSpace: "줄 끝 너머로 커서 이동 전환",
   callTip: "함수 매개변수 힌트",
   pathHint: "경로 자동 완성",
@@ -4220,9 +4226,9 @@ const moreOps = {systemPanel:"파일·검색·성능 설정",incrementalFind:"�
   startSelect: "선택 시작 · 종료",
   startColumn: "직사각 선택 시작 · 종료",
   toggleComment2: "주석 전환",
-  eolLF: "개행 변환 · LF",
-  eolCR: "개행 변환 · CR",
-  eolCRLF: "개행 변환 · CRLF",
+  eolLF: "줄바꿈 형식 변경 · LF",
+  eolCR: "줄바꿈 형식 변경 · CR",
+  eolCRLF: "줄바꿈 형식 변경 · CRLF",
 };
 let beforeSelect,
   recency = [],
@@ -4303,7 +4309,7 @@ function switchPanel() {
     "표시 기호",
     Object.entries({
       spaces: "공백·탭",
-      eol: "개행",
+      eol: "줄바꿈 기호",
       npc: "제어 문자",
       unicode: "보이지 않는 유니코드",
       indent: "들여쓰기 안내선",
@@ -4431,6 +4437,24 @@ function formatStamp(fmt) {
   );
 }
 
+// Keep old names searchable without listing a second command.
+const aliases = {
+  multiSelect:["다중 선택 옵션","다중 변경","같은 단어 선택","일치 항목 선택","같은 텍스트 선택"],
+  folder:["파일 검색","폴더에서 찾기"], format:["인코딩 · 개행"], plugins:["플러그인","마켓플레이스"],
+  lockAll:["모든 탭 잠금"], unlockAll:["모든 탭 잠금 해제"], toggleLock:["읽기 전용 전환"],
+  selNext:["선택값 찾아 다음으로"], selPrev:["선택값 찾아 이전으로"],
+  volatileNext:["선택값 임시 검색 · 다음"], volatilePrev:["선택값 임시 검색 · 이전"],
+  tailmenu:["로그 모니터링","tail"], switches:["공백·개행·들여쓰기 표시"],
+  eolLF:["개행 변환 · LF"], eolCR:["개행 변환 · CR"], eolCRLF:["개행 변환 · CRLF"],
+  maskText:["선택 영역 가리기"],language:["언어 및 사용자 정의"],paneMenu:["분할 · 복제 · 동기화"],
+  EDIT_SELECTALL:["모두 선택"],formatCode:["포맷팅","포매팅","코드 서식 정리"],
+};
+function matchesCommand(button,query) {
+  const id=button.dataset.op.replace(/^(?:menu|bind):/,"");
+  const normalize=s=>s.toLowerCase().replace(/\s+/g,"");
+  const term=normalize(query);
+  return [button.textContent,...(Object.hasOwn(aliases,id)?aliases[id]:[])].some(text=>normalize(text).includes(term));
+}
 function settingsMenu() {
   const list = [
     ["new", "새 문서", "⌘N"],
@@ -4439,23 +4463,23 @@ function settingsMenu() {
     ["saveas", "다른 이름으로 저장", "⇧⌘S"],
     ["undo", "실행 취소", "⌘Z"],
     ["redo", "다시 실행", "⇧⌘Z"],
-    ["col", "열 편집"],
-    ["complete", "자동 완성", "Ctrl+Space"],
+    ["col", "열 편집", "⌥⌘C"],
+    ["complete", "자동 완성", "⌃Space"],
     ["outline", "함수 목록"],
-    ["language", "언어 및 사용자 정의"],
+    ["language", "언어"],
     ["clips", "클립보드 기록"],
     ["keys", "단축키 지정"],
     ["find", "찾기", "⌘F"],
     ["replace", "바꾸기", "⌥⌘F"],
     ["folder", "여러 파일 검색", "⇧⌘F"],
-    ["format", "인코딩 · 개행"],
-    ["marks", "북마크", "F2"],
+    ["format", "인코딩 및 줄바꿈"],
+    ["marks", "북마크"],
     ["macro", "매크로"],
-    ["tailmenu", "로그 모니터링"],
+    ["tailmenu", "로그 추적"],
     ["map", "문서 맵"],
     ["tabOptions", "탭 관리"],
     ["popout", "동기화 창에서 편집"],
-    ["paneMenu", "분할 · 복제 · 동기화"],
+    ["paneMenu", "화면 분할"],
     ...(supportsPreview(current)?[["togglePreview",current.preview?"문서 미리보기 닫기":"문서 미리보기 열기"]]:[]),
     ["tree", "폴더 열기"],
     ["recovery", "세션과 복구"],
@@ -4467,7 +4491,8 @@ function settingsMenu() {
     ["formatCode", "코드 정렬", "⇧⌥F"],
     ["transforms", "문자 변환과 행 정렬"],
     ["settings", "설정", "⌘,"],
-    ["help", "가이드 · FAQ"],
+    ["help", "가이드 및 FAQ", "F1"],
+    ["help:다중 커서", "다중 커서 사용법"],
     ...Object.entries(actions),
     ...Object.entries(moreOps),
     ...Object.entries(cmds).map(([id, [label]]) => [id, label]),
@@ -4480,7 +4505,7 @@ function settingsMenu() {
           btn(
             "menu:" + id,
             '<span>' + esc(n) + "</span>" + (h ? '<small class="end">' + h + "</small>" : ""),
-            id,
+            id.startsWith("help:") ? "book" : id,
             "",
             n,
           ),
@@ -4494,7 +4519,7 @@ function settingsMenu() {
     const query = e.target.value.trim().toLowerCase();
     results.scrollTop = 0;
     for (const button of results.querySelectorAll("button"))
-      button.hidden = !button.textContent.toLowerCase().includes(query);
+      button.hidden = !matchesCommand(button,query);
     empty.hidden = !!results.querySelector("button:not([hidden])");
     results.hidden = !empty.hidden;
   };
@@ -5463,7 +5488,7 @@ async function go(cmd) {
       case "editPage": {
         const p = current.page;
         if (p.original.eol === "혼합")
-          throw Error("개행이 섞인 구간은 편집할 수 없습니다.");
+          throw Error("줄바꿈 형식이 섞인 구간은 편집할 수 없습니다.");
         stopStream();
         closeDrawer();
         current.request = (current.request || 0) + 1;
@@ -5830,7 +5855,7 @@ async function go(cmd) {
             );
             $("manual").select();
           }
-        } else if (confirm(a.length + "개 행을 지울까요?")) {
+        } else if (confirm("북마크가 있는 " + a.length + "개 행을 삭제할까요? 북마크와 행 내용이 함께 사라집니다.")) {
           change(a.map(l=>({from:l.from,to:Math.min(doc().length,l.to+1),insert:""})))
           go("clear");
         }
@@ -5861,7 +5886,7 @@ async function go(cmd) {
         const d = current,
           rev = d.rev;
         if (d === watching || d.page || d.lock || saves.size)
-          throw Error("저장과 모니터링이 끝난 일반 문서에서 사용하세요.");
+          throw Error("저장과 로그 추적이 끝난 일반 문서에서 사용하세요.");
         if (d.dirty && !confirm("저장되지 않은 수정을 버리고 다시 읽을까요?"))
           break;
         if (native && d.token)
@@ -5896,14 +5921,14 @@ async function go(cmd) {
           k,
           actions[k],
           note(
-            "단어를 선택하고 원하는 범위를 고르세요. 선택한 뒤 입력하면 동시에 바뀝니다.",
+            "바꿀 글자를 먼저 선택하세요. 같은 내용을 찾아 선택한 뒤 새 글자를 입력하면 선택한 곳이 함께 바뀝니다.",
           ) +
             check("multiCase", "대소문자 구분", false) +
             check("multiWord", "단어 단위", false) +
-            btn("multi:all", "모두 선택") +
-            btn("multi:next", "다음 선택 추가") +
-            btn("multi:skip", "현재 건너뛰기") +
-            btn("multi:remove", "마지막 선택 해제"),
+            btn("multi:all", "일치 항목 모두 선택") +
+            btn("multi:next", "다음 일치 항목 추가") +
+            btn("multi:skip", "현재 항목 건너뛰기") +
+            btn("multi:remove", "현재 항목 선택 해제"),
           "다중 변경",
         );
         break;
@@ -5916,7 +5941,7 @@ async function go(cmd) {
           actions[k],
           select("colorSlot", colorNames, colorNames[0]) +
             btn("paint:one", "선택 영역 표시") +
-            btn("paint:all", "같은 값 모두 표시") +
+            btn("paint:all", "일치 항목 모두 표시") +
             btn("paint:prev", "이전 표시") +
             btn("paint:next", "다음 표시") +
             btn("paint:clear", "이 색상 지우기") +
@@ -6771,54 +6796,40 @@ $("pickFolder").onchange = (e) => {
   } else folder();
   toast(folderFiles.length + "개 파일 선택됨");
 };
-document.addEventListener("dragstart", (e) => {
-  let el = e.target.closest("[data-doc]");
-  if (el) e.dataTransfer.setData("text/quire", el.dataset.doc);
+installTabDrag({
+  report:error,
+  resolve(id,index) {
+    const d=byID(id), nodes=leaves();
+    const source=index!=null ? nodes[index] : activeLeaf().tabs.includes(id)
+      ? activeLeaf() : nodes.find(n=>n.tabs.includes(id));
+    if(d && source?.tabs.includes(id))return {d,source};
+  },
+  move({d,source},{index,edge,before}) {
+    const target=leaves()[index];
+    if(!target || !leaves().includes(source) || !source.tabs.includes(d.id))return;
+    if($("modal").open)hide();
+    if(edge!=="center")return splitAt(d,target,edge,false,source);
+    // Drop positions refer to visible neighbours, including pinned tabs.
+    if (before!==d.id) {
+      const ids=target.tabs.filter(id=>id!==d.id)
+        .sort((a,b)=>Number(!!byID(b).pin)-Number(!!byID(a).pin));
+      const at=ids.indexOf(before);
+      ids.splice(at<0?ids.length:at,0,d.id);
+      target.tabs=ids;
+    }
+    if (source===target && target.id===d.id) {
+      activate(index);
+      tabs();
+      v().focus();
+      return;
+    }
+    splitAt(d,target,"center",false,source);
+  },
 });
-function unshade() {
-  $("edit")
-    .querySelectorAll("[data-edge]")
-    .forEach((x) => x.removeAttribute("data-edge"));
-}
-function dropZone(e) {
-  const pane = e.target.closest(".pane");
-  if (!pane) return null;
-  const r = pane.getBoundingClientRect(),
-    x = (e.clientX - r.left) / r.width,
-    y = (e.clientY - r.top) / r.height;
-  const dist = [x, 1 - x, y, 1 - y],
-    min = Math.min(...dist);
-  const edge =
-    min < 0.28
-      ? ["left", "right", "top", "bottom"][dist.indexOf(min)]
-      : "center";
-  return { pane, edge, node: leaves()[Number(pane.dataset.pane)] };
-}
-document.addEventListener("dragover", (e) => {
-  if (e.dataTransfer.types.includes("Files")) e.preventDefault();
-  if (!e.dataTransfer.types.includes("text/quire")) return;
-  e.preventDefault();
-  unshade();
-  const z = dropZone(e);
-  if (z) z.pane.dataset.edge = z.edge;
-});
-document.addEventListener("dragend", unshade);
-document.addEventListener("drop", (e) => {
-  unshade();
-  if (e.dataTransfer.files.length) {
+document.addEventListener("drop",e=>{
+  if(e.dataTransfer.files.length) {
     e.preventDefault();
     opened([...e.dataTransfer.files]);
-    return;
-  }
-  const d = byID(+e.dataTransfer.getData("text/quire")),
-    z = dropZone(e);
-  if (d && z) {
-    e.preventDefault();
-    try {
-      splitAt(d, z.node, z.edge);
-    } catch (err) {
-      error(err);
-    }
   }
 });
 const storeKey = "quire04:" + location.pathname;
@@ -7736,7 +7747,7 @@ async function loadPage(d, n, highlight) {
     text += (await readPage(d.page, n + 1)).text;
   if (req !== d.request || !docs.includes(d)) return;
   if (d.page.edit && original.eol === "혼합")
-    throw Error("개행이 섞인 구간은 편집할 수 없습니다.");
+    throw Error("줄바꿈 형식이 섞인 구간은 편집할 수 없습니다.");
   stash(d);
   d.page.original = original;
   text = d.page.edits.get(n)?.text ?? text;
