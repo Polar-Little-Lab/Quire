@@ -38,6 +38,33 @@ export function installChoices() {
       list.append(item);
       return item;
     });
+    let filter;
+    if(field.id==="documentLanguage"){
+      filter=document.createElement("input");
+      filter.type="search";
+      filter.placeholder="언어 검색";
+      filter.setAttribute("aria-label","언어 검색");
+      list.prepend(filter);
+      const empty=document.createElement("small");
+      empty.textContent="일치하는 언어가 없습니다.";empty.hidden=true;
+      list.append(empty);
+      items.forEach((row,i)=>{
+        if(field.options[i].dataset.format){
+          const hint=document.createElement("small");
+          hint.textContent="정렬 지원";
+          hint.setAttribute("aria-hidden","true");
+          row.setAttribute("aria-label",row.textContent);row.append(hint);
+        }
+      });
+      filter.oninput=()=>{
+        const term=filter.value.trim().toLowerCase();
+        items.forEach((row,i)=>row.hidden=!field.options[i].text.toLowerCase().includes(term));
+        index=items.findIndex(row=>!row.hidden);
+        items.forEach(row=>row.classList.remove("pointed"));
+        empty.hidden=index!==-1;
+        mark(index);list.scrollTop=0;
+      };
+    }
     const parent = field.closest("dialog") || document.body;
     parent.append(list);
     const r = field.getBoundingClientRect();
@@ -59,13 +86,13 @@ export function installChoices() {
       prefix = "",
       last = 0;
     function mark(i) {
-      if (!items[i] || field.options[i].disabled) return;
+      if (!items[i] || items[i].hidden || field.options[i].disabled) return;
       items[index]?.classList.remove("pointed");
       index = i;
       const row = items[index];
       row.classList.add("pointed");
       field.setAttribute("aria-activedescendant", row.id);
-      if (row.offsetTop < list.scrollTop) list.scrollTop = row.offsetTop - 5;
+      if (row.offsetTop < list.scrollTop+(filter?.offsetHeight||0)) list.scrollTop = row.offsetTop - 5-(filter?.offsetHeight||0);
       else if (
         row.offsetTop + row.offsetHeight >
         list.clientHeight + list.scrollTop
@@ -83,6 +110,16 @@ export function installChoices() {
     }
     function key(e) {
       const k = e.key;
+      if(filter&&e.target===filter){
+        if(e.isComposing||!["Tab","Escape","Enter","ArrowDown","ArrowUp"].includes(k))return;
+        e.preventDefault();e.stopImmediatePropagation();
+        if(k==="Escape"||k==="Tab"){close();field.focus();return}
+        if(k==="Enter"){choose(index);return}
+        const step=k==="ArrowDown"?1:-1;
+        let dest=index+step;
+        while(items[dest]?.hidden)dest+=step;
+        mark(dest);return;
+      }
       if (k === "Tab") {
         close();
         return;
@@ -108,6 +145,7 @@ export function installChoices() {
     }
     active = { field, list, observer, key };
     mark(index);
+    filter?.focus({preventScroll:true});
   }
   function fieldAt(e) {
     const field = e.target.closest("select");
@@ -160,7 +198,7 @@ export function installChoices() {
   window.addEventListener(
     "focusin",
     (e) => {
-      if (active && active.field !== e.target) close();
+      if (active && active.field !== e.target&&!active.list.contains(e.target)) close();
     },
     true,
   );

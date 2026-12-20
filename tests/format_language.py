@@ -8,10 +8,13 @@ key("Alt+Shift+f")
 p.locator("#choicePopup").wait_for()
 assert p.input_value("#documentLanguage")=="일반 텍스트"
 assert not p.locator("#sqlDialect,#formatTools + [data-op=compact]").count()
-assert p.locator("#formatTools button").is_disabled()
+assert p.locator("#formatTools [data-op=formatCode]").is_disabled()
 assert not p.evaluate("bridge.some(x=>x.resource==='formatter')")
+p.locator("#choicePopup input").fill("sql")
+visible=p.locator("#choicePopup [role=option]:visible").all_text_contents()
+assert visible and all("SQL" in label for label in visible) and "SQL정렬 지원" in visible
 p.locator("#choicePopup").get_by_role("option",name="SQL",exact=True).click()
-assert p.locator("#formatTools button").is_enabled()
+assert p.locator("#formatTools [data-op=formatCode]").is_enabled()
 assert p.locator("#status [data-op=language]").inner_text()=="SQL"
 p.select_option("#sqlDialect","mysql")
 assert text()==source
@@ -28,7 +31,7 @@ assert not p.locator("#sqlDialect").count()
 assert p.locator("#drawer [data-op=compact]").is_visible()
 p.select_option("#documentLanguage","Python")
 assert not p.locator("#sqlDialect,#drawer [data-op=compact]").count()
-assert p.locator("#formatTools button").is_disabled()
+assert p.locator("#formatTools [data-op=formatCode]").is_disabled()
 assert text()==formatted
 p.select_option("#documentLanguage","SQL")
 assert p.input_value("#sqlDialect")=="mysql"

@@ -45,7 +45,7 @@ click("more");click("menu:extras")
 click("formatCode")
 send(op="resource",ticket=resource("formatter")["ticket"],data=Path("dist/Formatter.js").read_text())
 p.wait_for_function("()=>document.querySelector('.cm-content').innerText.includes('a: 1')")
-click("autoFormat")
+p.locator(".formatDefaults summary").click();click("autoFormat")
 for ext,src,hint in [
  ("java","class A{int i=2;}","int i = 2;"),
  ("ts","const n:number=1;","n: number = 1"),
