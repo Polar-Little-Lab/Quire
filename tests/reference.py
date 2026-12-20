@@ -459,7 +459,14 @@ def saveVariants():
    for _ in range(30):
     time.sleep(.1)
     if out.exists():break
-   if out.exists():record(op,[out.read_text(),path.read_text(),out.name in title(h)])
+   if out.exists():
+    # The file can appear before the Save dialog closes and the frame repaints.
+    # Sample both commands identically, without assuming which title should win.
+    for _ in range(30):
+     if d not in dialogs():break
+     time.sleep(.1)
+    time.sleep(.5)
+    record(op,[out.read_text(),path.read_text(),out.name in title(h)])
    else:print("PROBE_ERROR",op,[title(x) for x in dialogs()],flush=True)
 
 
