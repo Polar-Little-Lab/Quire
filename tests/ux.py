@@ -26,9 +26,21 @@ assert p.evaluate("JSON.parse(localStorage['quire.sqlDialect'])")=="postgresql"
 click("dismiss")
 click("help")
 assert "연습장" not in p.inner_text("#modal") and not p.locator("#example,[data-op=demo]").count()
+assert p.locator(".shortcutTable tbody tr").count() >= 9
+assert "⇧⌘P" in p.locator(".shortcutTable").inner_text()
 click("help:정규식 기준")
 assert p.locator(".syntaxTable").count()==5
 snap("syntax","#modal")
+click("hide")
+click("more")
+p.eval_on_selector(".commandList .choices", "el=>el.scrollTop=200")
+search = p.locator(".commandList .tabsearch").bounding_box()
+header = p.locator("#modal .dh").bounding_box()
+assert search["y"] - header["y"] - header["height"] >= 15
+p.fill("#filter","없는 명령어 999")
+assert p.locator(".commandList [role=status]").is_visible()
+p.fill("#filter","저장")
+assert p.locator(".commandList .tabsearch").bounding_box()["y"] == search["y"]
 click("hide")
 for i in [0,1,2]:
  click("settings");click("theme:"+str(i));click("hide")

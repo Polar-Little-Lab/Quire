@@ -120,7 +120,7 @@ import {
 import { encode, decode, encodings, ends } from "./codec.js";
 import { apply, formatJSON } from "./core.js";
 import { regexGuide } from "./regexGuide.js";
-import { guide } from "./guide.js";
+import { guide, shortcutGroups } from "./guide.js";
 import { commandIcons } from "./commandIcons.js";
 const icons = {
   ...commandIcons,
@@ -1177,11 +1177,14 @@ function detach() {
   t.body.append(script);
 }
 window.addEventListener("pagehide", closeFloat);
+function searchField(id, placeholder, label = placeholder) {
+  return `<label class="tabsearch">${icon("find")}<input type="search" id="${id}" placeholder="${placeholder}" aria-label="${label}"></label>`;
+}
 function tabOptions() {
   modal(
     "탭 관리",
     `<div class="tabbox">
-  <label class="tabsearch">${icon("find")}<input type="search" id="tabQuery" placeholder="파일 이름 검색" aria-label="파일 이름 검색"></label>
+  ${searchField("tabQuery", "파일 이름 검색")}
   <div class="tabactions">${btn("pin", current.pin ? "고정 해제" : "현재 탭 고정", "marks")}${btn("popout", "동기화 창에서 편집", "panel")}${btn("closeClean", "고정되지 않은 다른 저장 탭 닫기", "x")}</div>
   <div class="tabcount" aria-live="polite"></div><div class="tablist">${docs.map((x) => btn("jump:" + x.id, "<span>" + esc(x.name) + (x.dirty ? " •" : "") + "</span>" + (x === current ? "<small>현재 탭</small>" : ""), x.pin ? "marks" : "file", x === current ? "selected" : "", x.name)).join("")}</div></div>`,
   );
@@ -1383,6 +1386,29 @@ function status() {
     btn("format", current.eol) +
     btn("wrap", pref.wrap ? "줄바꿈 켬" : "줄바꿈 끔");
 }
+// Match the actual toolbar surface, including the dimming layer behind dialogs.
+let lastChrome;
+function syncWindowChrome() {
+  if (!native) return;
+  const style = getComputedStyle(document.body);
+  const surface = getComputedStyle($("nav")).backgroundColor;
+  const rgb = surface.match(/\d+/g)?.slice(0,3).map(Number);
+  if (!rgb || rgb.length !== 3) return;
+  if ($("modal").open) {
+    const veil = style.getPropertyValue("--dialog-veil").trim();
+    const alpha = parseInt(veil.slice(7,9),16) / 255;
+    rgb.forEach((value,i) => {
+      const overlay = parseInt(veil.slice(1+2*i,3+2*i),16);
+      rgb[i] = Math.round(value * (1-alpha) + overlay * alpha);
+    });
+  }
+  const key = [pref.mode, ...rgb].join(",");
+  if (lastChrome === key) return;
+  lastChrome = key;
+  native.postMessage({op:"windowChrome", rgb, mode:pref.mode});
+}
+$("modal").addEventListener("close", syncWindowChrome);
+
 function look() {
   const dark =
     pref.mode === "다크" || (pref.mode === "시스템" && system.matches);
@@ -1422,6 +1448,7 @@ function look() {
   ]
     .map(([id, label, ic]) => btn(id, "<span>"+esc(label)+"</span>", ic || id, "", label))
     .join("");
+  syncWindowChrome();
   updateTooltips()
   set("prefs", pref);
   mount();
@@ -1443,6 +1470,7 @@ function gotoLine(n) {
 }
 function show(id, name, body, help = "") {
   delete $("drawer").resultAction;
+  if (drawer !== id) $("drawer").scrollTop = 0;
   drawer = id;
   $("drawer").hidden = false;
   $("drawer").innerHTML =
@@ -1477,6 +1505,7 @@ function modal(name, body, wide = false) {
     "</div>" +
     body;
   if (!panel.open) panel.showModal();
+  syncWindowChrome();
   if (panel.matches(".guide,.appearance")) {
     const target = panel.querySelector(".lesson aside .chosen, .dh h3");
     if (target.tagName === "H3") target.tabIndex = -1;
@@ -1490,6 +1519,7 @@ function hide() {
     merger = null;
   }
   $("modal").close();
+  syncWindowChrome();
   $("modal").innerHTML = "";
   v()?.focus();
 }
@@ -1519,6 +1549,18 @@ function recordOp(o) {
   }
 }
 
+function shortcutTable() {
+  const groups = shortcutGroups.map(([group, rows]) =>
+    "<tbody>" + rows.map(([label, key], i) =>
+      "<tr>" + (i ? "" : `<th scope="rowgroup" rowspan="${rows.length}">${esc(group)}</th>`) +
+      `<td>${esc(label)}</td><td><kbd>${esc(key)}</kbd></td></tr>`
+    ).join("") + "</tbody>"
+  );
+  return '<table class="syntaxTable shortcutTable" aria-label="기본 단축키">' +
+    '<thead><tr><th scope="col">분류</th><th scope="col">기능</th><th scope="col">단축키</th></tr></thead>' +
+    groups.join("") + "</table>";
+}
+
 function help(page="기본과 단축키") {
   const first="기본과 단축키"
   if(!Object.hasOwn(guide,page))page=first
@@ -1526,7 +1568,7 @@ function help(page="기본과 단축키") {
   const links=[first,...Object.keys(guide).filter(n=>n!==first)].map(n=>
     btn("help:"+n,title(n),"book",n===page?"chosen":"")).join("")
   const body=page==="정규식 기준"?regexGuide():
-    guide[page].map(([t,b])=>"<h4>"+esc(t)+"</h4>"+note(esc(b))).join("")
+    (page===first ? shortcutTable() : "") + guide[page].map(([t,b])=>"<h4>"+esc(t)+"</h4>"+note(esc(b))).join("")
   modal("가이드 및 FAQ",'<div class="lesson"><aside>'+links+
     '</aside><div class="lessonbody" tabindex="0"><h2>'+title(page)+'</h2>'+body+"</div></div>",true)
   $("modal").querySelector(".lesson aside .chosen").setAttribute("aria-current","page")
@@ -2933,7 +2975,7 @@ function filteredTools(id, title, body, tip) {
   show(
     id,
     title,
-    '<input type="search" class="quick" id="quick" placeholder="이름 검색" aria-label="이름 검색">' +
+    searchField("quick", "이름 검색") +
       body,
     tip,
   );
@@ -3033,7 +3075,7 @@ function pluginPane(tab = "browse", query = "") {
   ];
   show("plugins", "확장 관리", `
     <div id="market">
-      <input id="extQuery" type="search" aria-label="확장 검색" placeholder="이름, 설명, 작성자 검색">
+      ${searchField("extQuery", "이름, 설명, 작성자 검색", "확장 검색")}
       <div class="extTabs">${tabs.map(([key, label]) =>
         `<button aria-pressed="${tab === key}" data-tab="${key}">${label}</button>`).join("")}</div>
       ${native ? '<button id="refreshCatalog" data-op="refreshCatalog">GitHub 목록 새로고침</button>' : ""}
@@ -4300,7 +4342,7 @@ function settingsMenu() {
   ];
   modal(
     "모든 명령",
-    '<div class="inside choices commandList"><input id="filter" placeholder="명령 검색" aria-label="명령 검색">' +
+    '<div class="commandList">' + searchField("filter", "명령 검색") + '<div class="choices">' +
       list
         .map(([id, n, h]) =>
           btn(
@@ -4312,17 +4354,23 @@ function settingsMenu() {
           ),
         )
         .join("") +
-      "</div>",
+      '</div><p role="status" class="note" hidden>일치하는 명령이 없습니다.</p></div>',
   );
-  $("filter").oninput = (e) =>
-    $("modal")
-      .querySelectorAll(".choices button")
-      .forEach((b) => (b.hidden = !b.textContent.includes(e.target.value)));
+  const results = $("modal").querySelector(".commandList .choices");
+  const empty = results.nextElementSibling;
+  $("filter").oninput = (e) => {
+    const query = e.target.value.trim().toLowerCase();
+    results.scrollTop = 0;
+    for (const button of results.querySelectorAll("button"))
+      button.hidden = !button.textContent.toLowerCase().includes(query);
+    empty.hidden = !!results.querySelector("button:not([hidden])");
+    results.hidden = !empty.hidden;
+  };
   $("filter").onkeydown = (e) => {
     if (e.key === "Enter" && !e.isComposing)
       $("modal").querySelector(".choices button:not([hidden])")?.click();
   };
-  $("filter").focus();
+  $("filter").focus({preventScroll:true});
 }
 
 async function go(cmd) {

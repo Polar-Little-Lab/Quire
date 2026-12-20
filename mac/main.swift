@@ -187,6 +187,8 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMess
                           styleMask: [.titled,.closable,.miniaturizable,.resizable], backing: .buffered, defer: false)
         window.minSize = NSSize(width: 780, height: 540)
         window.title = "Quire"
+        window.titlebarAppearsTransparent = true
+        if #available(macOS 11.0, *) { window.titlebarSeparatorStyle = .none }
         window.contentView = web
         window.delegate = self
         window.isReleasedWhenClosed = false
@@ -497,7 +499,6 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMess
             if on && previousFrame==nil {previousFrame=window.frame}
             window.level = (on || p["above"] as? Bool == true) ? .floating : .normal
             window.titleVisibility=on ? .hidden : .visible
-            window.titlebarAppearsTransparent=on
             if mode=="mini" {window.setContentSize(NSSize(width:780,height:540))}
             else if mode=="focusMode",let rect=window.screen?.visibleFrame {window.setFrame(rect,display:true)}
             else if let frame=previousFrame {window.setFrame(frame,display:true);previousFrame=nil}
@@ -739,6 +740,17 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMess
     func userContentController(_ userContentController:WKUserContentController,didReceive message:WKScriptMessage) {
         guard message.frameInfo.isMainFrame,let p=message.body as? [String:Any],let op=p["op"] as? String else {return}
         switch op {
+        case "windowChrome":
+            guard message.webView === web, let rgb = p["rgb"] as? [Int],
+                  rgb.count == 3, rgb.allSatisfy({ (0...255).contains($0) }) else { return }
+            switch p["mode"] as? String {
+            case "라이트": window.appearance = NSAppearance(named: .aqua)
+            case "다크": window.appearance = NSAppearance(named: .darkAqua)
+            default: window.appearance = nil
+            }
+            window.backgroundColor = NSColor(srgbRed: CGFloat(rgb[0]) / 255,
+                                            green: CGFloat(rgb[1]) / 255,
+                                            blue: CGFloat(rgb[2]) / 255, alpha: 1)
         case "resource": if message.webView === web { resource(p) }
         case "open":
             let panel=NSOpenPanel();panel.allowsMultipleSelection=true;panel.directoryURL=userFolder("startFolder")
