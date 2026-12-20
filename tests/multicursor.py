@@ -13,11 +13,11 @@ for term,label in [("Ctrl+V","아래 페이지"),("Alt+I","후보 열기"),("Cmd
 field.fill("Cmd+Shift+L")
 assert "일치 항목 모두 선택" in p.inner_text("#shortcutList")
 field.fill("다중 커서")
-assert p.locator(".shortcutTable tbody tr").count()==7
+assert p.locator(".shortcutTable tbody tr").count()==5
 field.fill("없는 명령")
 assert "없습니다" in p.inner_text("#shortcutList")
 pages=p.locator('.lesson aside button').evaluate_all('xs=>xs.map(x=>x.dataset.op)')
-assert len(pages)==12
+assert len(pages)==13
 paragraphs=set()
 for op in pages:
     click(op)
@@ -29,9 +29,14 @@ for op in pages:
     texts=body.locator("p, h4").all_text_contents()
     assert not paragraphs.intersection(texts),op
     paragraphs.update(texts)
-    if op!="help:다중 커서":
+    if op!="help:다중 변경":
         assert "다중 선택 옵션" not in body.inner_text(),op
+    if op=="help:다중 변경":
+        assert body.locator(".guideSteps img").count()==6
+        assert "CUSTOMER" in body.inner_text()
     if op=="help:다중 커서":
+        assert "CUSTOMER" not in body.inner_text()
+        if os.getenv("SHOTS"):p.locator("#modal").screenshot(path="/tmp/cursors14.png")
         assert not body.locator(".shortcutTable").count()
         assert body.locator(".guideSteps img").count()==5
     for target in body.locator(".relatedGuides button").evaluate_all("xs=>xs.map(b=>b.dataset.op)"):
@@ -42,7 +47,13 @@ click("help:열 편집")
 click("guideJump:다중 커서")
 click("multiKeys")
 assert field.input_value()=="다중 커서"
-assert p.locator(".shortcutTable tbody tr").count()==7
+assert p.locator(".shortcutTable tbody tr").count()==5
+click("help:다중 커서")
+click("guideJump:다중 변경")
+click("changeKeys")
+assert field.input_value()=="다중 변경"
+assert p.locator(".shortcutTable tbody tr").count()==2
+assert "⌘D" in p.inner_text("#shortcutList") and "⇧⌘L" in p.inner_text("#shortcutList")
 click("hide")
 for cmd,topic in [("tailmenu","대용량과 로그"),("project1","프로젝트와 설정"),("marks","파일과 검색")]:
     click("more")
@@ -52,6 +63,18 @@ for cmd,topic in [("tailmenu","대용량과 로그"),("project1","프로젝트�
     click("hide")
     click("dismiss")
 ed=p.locator(".cm-content").first
+ed.fill("id\nuser_name\nemail")
+for i in range(3):
+    ed.locator(".cm-line").nth(i).click(position=dict(x=205,y=10),modifiers=["Meta"] if i else [])
+p.wait_for_function('()=>document.querySelector("#status").innerText.includes("커서 3개")')
+press("ArrowLeft")
+press("ArrowRight")
+p.keyboard.type(" = ")
+assert ed.inner_text()=="id = \nuser_name = \nemail = "
+p.wait_for_timeout(250)
+if p.locator(".cm-tooltip-autocomplete").count():press("Escape")
+press("Escape")
+assert "커서" not in p.inner_text("#status")
 ed.fill("USER_ID\nUSER_NAME\nUSER_EMAIL")
 def select_first():
     ed.locator(".cm-line").first.click(position=dict(x=1,y=10))
@@ -77,8 +100,8 @@ select_first()
 click("more")
 p.fill("#filter","다중 선택 옵션")
 click("menu:multiSelect")
-click("help:다중 커서")
-assert p.locator(".lessonbody h2").inner_text()=="다중 커서"
+click("help:다중 변경")
+assert p.locator(".lessonbody h2").inner_text()=="다중 변경"
 if os.getenv("SHOTS"):p.locator("#modal").screenshot(path="/tmp/guide-test.png")
 click("hide")
 assert not p.is_checked("#multiWord")

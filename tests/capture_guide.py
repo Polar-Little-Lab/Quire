@@ -44,6 +44,32 @@ with sync_playwright() as pw:
     capture('advanced',page.locator('#boost').locator('..'),354,38,8,766)
     action('endfind').click()
     editor=page.locator('.cm-content').first
+    page.add_style_tag(content="""
+      .cm-cursorLayer{animation:none!important;visibility:visible!important}
+      .cm-cursor.guidePoint::after{content:"";position:absolute;inset:-2px -8px -2px -4px;
+        border:2px solid #db182c;border-radius:4px}
+    """)
+    def edit_shot(name,count):
+        page.wait_for_function('n=>document.querySelectorAll(".cm-cursor").length===n',arg=count)
+        page.mouse.move(2,450)
+        page.wait_for_timeout(120)
+        cursors=page.locator(".cm-cursor")
+        cursors.evaluate_all('els=>els.forEach(e=>e.classList.add("guidePoint"))')
+        box=page.locator(".cm-line").first.bounding_box()
+        data=page.screenshot(clip=dict(x=0,y=int(box["y"])-6,width=310,height=91))
+        shots[name]=[310,91,base64.b64encode(data).decode()]
+        cursors.evaluate_all('els=>els.forEach(e=>e.classList.remove("guidePoint"))')
+    editor.fill('id\nuser_name\nemail')
+    for i in range(3):
+        page.locator(".cm-line").nth(i).click(position=dict(x=205,y=10),modifiers=["Meta"] if i else [])
+        if i==0:edit_shot("cursorStart",1)
+    edit_shot("cursorAdd",3)
+    capture("cursorCount","goto",84,32,3)
+    page.keyboard.type(" = ")
+    assert editor.inner_text()=="id = \nuser_name = \nemail = "
+    edit_shot("cursorInput",3)
+    page.keyboard.press("Escape")
+    edit_shot("cursorEnd",1)
     editor.fill('USER_ID\nUSER_NAME\nUSER_EMAIL')
     editor.focus()
     page.locator('.cm-line').first.click(position={'x':1,'y':10})
@@ -65,6 +91,11 @@ with sync_playwright() as pw:
         if op!='multiSelect':action('hide').click()
     action('menu:multiSelect').click()
     capture('all','multi:all',333,137,81)
+    action('multi:all').click()
+    page.keyboard.type("CUSTOMER")
+    assert editor.inner_text()=="CUSTOMER_ID\nCUSTOMER_NAME\nCUSTOMER_EMAIL"
+    page.add_style_tag(content=".cm-tooltip-autocomplete,.cm-cursor{display:none!important}")
+    edit_shot("replaced",3)
     action('dismiss').click()
     page.evaluate("""data=>window.quireReceive({op:'open',name:'메모.md',token:'guide',data})""",base64.b64encode(b'# Quire').decode())
     capture('preview','togglePreview',320,50)
